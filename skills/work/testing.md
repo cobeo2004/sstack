@@ -38,7 +38,8 @@ for the right reason**: the missing behaviour, not an import error. For a bug
 fix, the test reproduces the reported failure.
 
 **Run.** Narrow first (`run` with the test's path or name), then the whole suite
-(`verify` in `.sstack/project.toml`). Redirect long output to `.sstack/runs/<run-id>/`.
+(`verify` in `.sstack/project.toml`). A routed implement child runs only its narrow
+tests; the whole suite runs once, in `integrate` or the `gate` step. Redirect long output to `.sstack/runs/<run-id>/`.
 
 **Proof.** The command, plus pass/fail counts and the decisive assertion, trimmed.
 New tests show RED then GREEN. A test that passed before the change proves

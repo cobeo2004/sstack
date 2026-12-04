@@ -135,7 +135,7 @@ class SmokeTests(DoctorBase):
         """The template routes investigate and plan to claude; these tests fake scout, implement and
         review only, so a role the text leaves out has no file (local)."""
         p = DoctorBase.glob_cfg(self, text)
-        for r in ("investigate", "plan"):
+        for r in ("integrate", "investigate", "plan"):
             if f"[role.{r}]" not in text:
                 (self.home / ".sstack/roles" / f"{r}.toml").unlink()
         return p
@@ -490,3 +490,17 @@ class TierDoctorTests(DoctorBase):
         code, out, _ = self.doctor()
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL harness CLIs: not on PATH: ghost.headless: no-such-cli-xyz", out)
+
+
+class StaleOrder(DoctorBase):
+    def test_old_gate_warns_about_integrate_after_pr(self):
+        p = self.home / '.sstack/steps/gate/step.toml'
+        p.write_text(p.read_text().replace('after = "integrate"', 'after = "implement"'))
+        _, out, _ = self.doctor()
+        self.assertRegex(out, r'WARN workflow:.*integrate.*after pr')
+
+    def test_bad_checkout_fails(self):
+        self.repo_cfg('[role.integrate]\nharness="claude"\nmodel="sonnet"\ncheckout="own"\n')
+        code, out, _ = self.doctor()
+        self.assertEqual(code, 1)
+        self.assertIn('FAIL roles resolve:', out)

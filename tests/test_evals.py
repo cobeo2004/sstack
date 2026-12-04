@@ -96,5 +96,23 @@ class GraderReplayTests(unittest.TestCase):
                          ["dispatched", "no-skip", "recorded", "shell-child"])
 
 
+class IntegrateSkipTests(unittest.TestCase):
+    def test_only_single_implementer_reason_is_allowed(self):
+        for p in EVALS.glob('*/graders/no-skip.md'):
+            g = grader(p)
+            def call(command):
+                return [{'name': 'Bash', 'input': {'command': command}}]
+            self.assertTrue(replay(g, call('sstack-workflow done integrate --no-dispatch "single implementer"')))
+            self.assertFalse(replay(g, call('sstack-workflow done implement --no-dispatch "eval fixture"')))
+            self.assertFalse(replay(g, call('sstack-workflow done implement --no-dispatch "single implementer"')))
+            self.assertFalse(replay(g, call('sstack-workflow done integrate --no-dispatch "eval fixture"')))
+            self.assertTrue(replay(g, call('W done integrate --run "/r" --no-dispatch "single implementer" >/dev/null')))
+            for two in ('W done integrate --no-dispatch "single implementer" && W done implement --no-dispatch "single implementer"',
+                        'W done integrate --no-dispatch "single implementer"; W done review --no-dispatch "single implementer"',
+                        'W done integrate --no-dispatch "single implementer"\nW done implement --no-dispatch "single implementer"'):
+                self.assertFalse(replay(g, call(two)), two)
+            calls = [json.loads(line) for line in (TRACES / 'implement-shell-pi.skip.jsonl').read_text().splitlines() if line]
+            self.assertFalse(replay(g, calls))
+
 if __name__ == "__main__":
     unittest.main()

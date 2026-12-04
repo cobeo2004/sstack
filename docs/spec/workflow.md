@@ -56,11 +56,11 @@ The chain starts at the one step whose `after` is `""`. A step is inserted immed
 successor. So `steps/dmm/{step.toml,run.sh}` with `after = "implement"` gives
 
 ```
-recon → plan → implement → dmm → gate → review → pr
+recon → plan → implement → dmm → integrate → gate → review → pr
 ```
 
 A step whose `after` names a disabled step takes that step's `after`, transitively: disabling the
-built-in `plan` gives `recon → implement → gate → review → pr`. Two first steps or a cycle is a
+built-in `plan` gives `recon → implement → integrate → gate → review → pr`. Two first steps or a cycle is a
 doctor FAIL; `show` then lists the steps it could not place after the chain, so nothing goes missing.
 
 ## Built-in steps (`defaults/steps/`)
@@ -72,7 +72,8 @@ Reproducing the phases the `work` skill used to hard-code:
 | `recon` | `""` | role `investigate` | true | — | 3 | |
 | `plan` | `recon` | role `plan` | true | — | 2 | |
 | `implement` | `plan` | role `implement` | false | — | 1 | |
-| `gate` | `implement` | `run.sh` → `sstack-gate --run "$SSTACK_RUN"` | false | `implement` | 0 | |
+| `integrate` | `implement` | role `integrate` | false | `implement` | 1 | |
+| `gate` | `integrate` | `run.sh` → `sstack-gate --run "$SSTACK_RUN"` | false | `implement` | 0 | |
 | `review` | `gate` | role `review` | true | `implement` | 2 | `min_score = 5` |
 | `pr` | `review` | inline (orchestrator) | true (locked) | — | 0 | |
 
@@ -226,7 +227,7 @@ stores `final` as the step's `score`, and `patch`: sha256 of the working tree's 
 - **FAIL** — an `after` or `on_fail` naming no step; `on_fail` naming a disabled step; a cycle, or
   two first steps; a custom step with both or neither of `brief.md`/`run.sh`; a `brief.md` without
   `role`; `min_score` outside `1..10`; `pr` with `gate = false` or `enabled = false`.
-- **WARN** — `max_agents` above `rules.max_parallel` (`rules.max_parallel` stays the ceiling).
+- **WARN** — `max_agents` above `rules.max_parallel` or a built-in step after `pr`, naming its `after` and the file to fix or re-sync.
 - **PASS** — otherwise; names the resolved chain.
 
 ## API

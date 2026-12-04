@@ -128,19 +128,36 @@ implemented before it.
   checkout's write lock and nothing started. Say you are waiting on that holder,
   wait for it to record its step or finish, then dispatch again. Never kill it or
   work around it in the same tree.
+- Each child writes and runs tests only for what it created or changed, test first, and
+  reports one narrow command and its PASS/FAIL line.
 - One implementer edits the tree at a time. `max_agents > 1` runs a group in
-  parallel **only** when the ADE isolates children in their own checkouts and the
-  steps' files are disjoint; headless, local, or overlapping files fall back to 1
-  with a printed reason. Bring each child's diff back one at a time and `run gate`
-  after each, so a failing child is caught before the next lands.
+  parallel only when the ADE isolates children in their own checkouts and the
+  steps' files are disjoint; headless, local, or overlapping files fall back to 1.
+  Land each child's diff in the main checkout without reading tests or re-running
+  checks. Do not run gate after each child.
 - No commits, no PR from a child.
-- Read the report **and** the change itself before moving on: `git diff`, or
-  `git -C <child worktree> diff` in its own checkout
-  ([sstack § Delegation](../sstack/SKILL.md#delegation)); bring it here before the
-  gate step.
 
 Then `sstack-workflow done implement --run <run>`. It refuses without a recorded
 dispatch (an exit 3 `local` implement counts, through its write lock).
+
+## integrate
+
+With two or more landed children, dispatch `integrate` once with `--step integrate`.
+Write its brief from [brief-template.md](brief-template.md), naming the landed children,
+leading plan steps, each narrow test command, the plan's files, protected paths and run path.
+Tell the child to re-run each child's narrow command, run the answer key and the
+`[project].verify` commands once, save before/after media per [testing.md](testing.md), and run `<sstack>/bin/sstack-gate --run <run>` in
+its fix loop. It may make one fix round only for small mechanical fixes (imports,
+types or clashes where children meet), inside the plan's files and outside protected
+paths; re-run `sstack-gate` after that round. Otherwise, or if the fix still fails,
+report FAIL naming the responsible child and plan step. List the integrator's own
+edits separately from the children's edits.
+
+With one child or a local implement, record
+`done integrate --no-dispatch "single implementer"`. On failure record
+`done integrate --fail` and send the failure brief back to implement; `loop_guard`
+eventually prints `STOP: ask user`. After integrate, read only its verdict,
+`<run>/gate/<n>.md`, and `git diff --stat`.
 
 ## gate
 
@@ -149,7 +166,10 @@ A command step: `sstack-workflow run gate --run <run>` executes
 from the repo root. Do this before it:
 
 1. Restore `protected/` in `restore` mode.
-2. Run the answer key and save before/after media per [testing.md](testing.md).
+2. Unless a passing `integrate` already did it, run the answer key and save before/after
+   media per [testing.md](testing.md): one implementer, a local implement, or `integrate`
+   disabled or skipped by `propose`. After a passing integrate, run `run gate` once and
+   read its exit code only.
 
 FAIL → the step's `on_fail` (built in: `implement`) with `<run>/gate/<n>.md`, and no
 review on a failing gate. The same failure twice → change approach once and say how;
@@ -159,7 +179,7 @@ the loop cap stops the attempt after that (`STOP: ask user`).
 
 1. Run `review` on the diff with `--step review` (role `review`, ideally a different
    model family from the implementer). `done review` refuses without that dispatch. Its result merges variant reports; the
-   reviewer's brief asks for a 1–10 score on the anchored rubric.
+   reviewer's brief names integrate's own edits, asks for a close look at them, and asks for a 1–10 score on the anchored rubric.
 2. Re-check every finding against the current head: reproduce it, keep it only if it
    still breaks the intent, and drop or reclassify what the current code already
    handles. Record each finding's `verified` flag — `true` only for one you
@@ -180,7 +200,7 @@ the loop cap stops the attempt after that (`STOP: ask user`).
    the step's `min_score` (default 5) or any verified Important remains.
 
 A fail routes to the step's `on_fail` (built in: `implement`): fix, then re-review.
-Pass prints `GATE: wait for the user's yes`: report commands + results, findings,
+Read the full diff before the review user gate. Pass prints `GATE: wait for the user's yes`: report commands + results, findings,
 per-reviewer and final score, and nits listed. Nothing continues until the user says
 yes.
 

@@ -175,6 +175,11 @@
       "harness": "claude",
       "model": "haiku"
     },
+    "integrate": {
+      "harness": "claude",
+      "model": "sonnet",
+      "checkout": "shared"
+    },
     "investigate": {
       "harness": "claude",
       "model": "sonnet"

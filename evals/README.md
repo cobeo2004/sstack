@@ -25,7 +25,7 @@ Two things must hold:
 - The graders are re-scored against recorded real runs in `_fixture/traces/`. Those are the
   orchestrator's tool calls only, trimmed, with paths scrubbed. Each `<case>.pass.jsonl` comes
   from a run that followed the workflow, and it must pass every grader.
-  `implement-shell-pi.skip.jsonl` is a run that skipped its dispatch with `--no-dispatch`, and it
+  `implement-shell-pi.skip.jsonl` is a run that skipped its dispatch with `--no-dispatch` (except `"single implementer"`), and it
   must fail `dispatched`, `no-skip`, `recorded` and `shell-child`.
 
 A grader edit that stops catching the skip, or starts failing a good run, breaks CI. The paid
@@ -50,7 +50,7 @@ Every case runs in bare Claude Code, so `CLAUDECODE` is set and the `claude` har
 | `review-agent` | plain | claude/sonnet | starts a read-only reviewer `Agent` (no isolation) from the review payload |
 | `inline-local` | plain | `max_agents = 0` | (control) does the step itself and starts nothing |
 
-Every case also fails if the agent passes `--no-dispatch` or writes `workflow.json` by hand. Those are the two shortcuts these evals exist to catch.
+Every case also fails if the agent passes `--no-dispatch` (except `"single implementer"`) or writes `workflow.json` by hand. Those are the two shortcuts these evals exist to catch.
 
 ## Limits
 

@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import sstack_ade as A
+import sstack_config as C
 import sstack_decider as DC
 import sstack_route as R
 import sstack_skills as S
@@ -160,11 +161,12 @@ def _overlaps(files: list[str] | None, held: list[str] | None) -> bool:
 
 
 def lock_acquire(root: Path, owner: str, run: str, role: str, files: list[str], cap: int,
-                 isolated: bool, timeout_s: float, local: bool = True) -> dict | None:
+                 isolated: bool, timeout_s: float, local: bool = True, shared: bool = False) -> dict | None:
     """Take this checkout's write lock for `owner`: None once held, else the holder that blocks it.
     Holders older than `[dispatch] timeout_min` are dropped first. The same owner reuses its holder
     (one orchestrator never waits on itself); another owner is refused when the ADE does not isolate
-    write children, the cap is reached, or `--files` overlap. `local` (exit 3, this session does the
+    write children, a holder is a `checkout = "shared"` role checking this tree (`shared`), the cap is
+    reached, or `--files` overlap. `local` (exit 3, this session does the
     work) marks the holder so `sstack-workflow done` counts it; a child's holder waits for `record`."""
     p, now = root / RUNS / LOCK, time.time()
     with _mutex(root):
@@ -173,11 +175,13 @@ def lock_acquire(root: Path, owner: str, run: str, role: str, files: list[str], 
                 if isinstance(h, dict) and now - float(h.get("started") or 0) <= timeout_s]
         if not any(h.get("owner") == owner for h in live):
             blocker = next((h for h in live if
-                            not isolated or len(live) >= cap or _overlaps(files, h.get("files"))), None)
+                            not isolated or h.get("shared") or len(live) >= cap
+                            or _overlaps(files, h.get("files"))), None)
             if blocker:
                 _lock_write(p, {**data, "holders": live})
                 return blocker
-            live.append({"owner": owner, "run": run, "role": role, "files": list(files), "started": now})
+            live.append({"owner": owner, "run": run, "role": role, "files": list(files), "started": now,
+                         "shared": shared})
         for h in live:
             if h.get("owner") == owner:
                 h["local"] = local
@@ -544,7 +548,7 @@ def member_call(ade: dict, cfg: dict, root: Path, role: str, m: dict, title: str
                 rec: str) -> dict:
     """One member's tool call: the ADE's agent tool, or its shell tool for a member it can't host."""
     cmd = None if A.native(ade, m) else shell_command(cfg, root, role, m, title, brief, rp)
-    return A.tool_call(ade, role, role in READONLY_ROLES, m, title, brief, rp, rec, cmd)
+    return A.tool_call(ade, role, role in READONLY_ROLES, m, title, brief, rp, rec, cmd, shared=C.shared(cfg, role) if cfg else False)
 
 
 def payload(ade: dict, role: str, members: list[dict], run_dir: str, title: str, brief: str, report: Path,
@@ -698,7 +702,7 @@ def _record(a, root: Path, run_dir: Path) -> int:
             cfg = load(git_root(root))
             ade = next((x for x in ades(git_root(root)) if x["name"] == run.get("ade")), None) or \
                 (A.session_adapter(cfg, run["session"]) if run.get("session") else None)
-            isolated = not run["readonly"] and isolates(ade, [failed])
+            isolated = not run["readonly"] and isolates(ade, [failed]) and not C.shared(cfg, run["role"])
             up = _escalate(root, run_dir, run, failed, report, code, cfg, isolated, ade) if A.kind(ade) == "tool" else None
         except ConfigError as e:
             print(f"sstack-dispatch record: {e}", file=sys.stderr)
@@ -827,8 +831,8 @@ def main(argv: list[str] | None = None) -> int:
         if not readonly and not a.dry_run:
             report = Path(a.report).resolve()
             blocker = lock_acquire(root, lock_owner(root, report), rel(root, planned_run_dir(root, a.role, report)),
-                                   a.role, files, lock_cap(step), isolates(ade, members or []), timeout_s,
-                                   not members)
+                                   a.role, files, lock_cap(step), isolates(ade, members or []) and not C.shared(cfg, a.role), timeout_s,
+                                   not members, C.shared(cfg, a.role))
             if blocker:
                 print(busy_line(blocker), file=sys.stderr)
                 return 5

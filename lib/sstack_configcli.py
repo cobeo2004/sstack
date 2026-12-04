@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -13,6 +14,10 @@ import tomllib
 from pathlib import Path
 
 import sstack_config as C
+
+# Older shipped copies sync may replace: path → sha256 of each retired version. Edited copies never match.
+RETIRED = {"steps/gate/step.toml": frozenset({"a4bb2a9b21b1b00ca29d606f4b83065d0f0afa513e520f56ec81786391f1c83d"}),
+           "ades/t3.toml": frozenset({"804e037e904a67657f100144da0804c66f7795aaaa4e237082cb36466e7ae0b0"})}
 
 KEY = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=")
 NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -585,16 +590,19 @@ def _add_keys(text: str, missing: list) -> str:
 
 
 def _profile_plan(home: Path):
-    """What sync would do to `home`: (template files to copy, missing config.toml keys,
+    """What sync would do to `home`: (template files to copy and replace, missing config.toml keys,
     new config.toml text or None, an error for keys it can't add or None).
     Raises C.ConfigError for a legacy or unreadable config.toml in home."""
     tpl = C.TEMPLATE
     copies = [p.relative_to(tpl).as_posix() for p in sorted(tpl.rglob("*"))
               if p.is_file() and p.suffix in PROFILE_SUFFIXES]
     copies = [rel for rel in copies if not ((home / rel).exists() or (home / rel).is_symlink())]
+    replacements = [rel for rel, hashes in RETIRED.items() if (home / rel).is_file()
+                    and not (home / rel).is_symlink()
+                    and hashlib.sha256((home / rel).read_bytes()).hexdigest() in hashes]
     cfg = home / "config.toml"
     if "config.toml" in copies or not cfg.is_file():
-        return copies, [], None, None
+        return copies, replacements, [], None, None
     if C._is_legacy(cfg):
         raise C.ConfigError(f"legacy sstack config {cfg}: {C.MIGRATE}")
     text = cfg.read_text(encoding="utf-8")
@@ -603,11 +611,11 @@ def _profile_plan(home: Path):
     tpl_data = tomllib.loads(tpl_text)
     missing = [k for k in _template_keys(tpl_text) if not _has_path(have, k[0])]
     if not missing:
-        return copies, [], None, None
+        return copies, replacements, [], None, None
     names = ", ".join(".".join(k[0]) for k in missing)
     error = f"config.toml: cannot add {names} automatically; copy them from {tpl / 'config.toml'}"
     if any(k[2] for k in missing):
-        return copies, missing, None, error
+        return copies, replacements, missing, None, error
     new = _add_keys(text, missing)
     want = have
     for path, *_ in missing:
@@ -619,21 +627,21 @@ def _profile_plan(home: Path):
         ok = tomllib.loads(new) == want
     except tomllib.TOMLDecodeError:
         ok = False
-    return (copies, missing, new, None) if ok else (copies, missing, None, error)
+    return (copies, replacements, missing, new, None) if ok else (copies, replacements, missing, None, error)
 
 
 def drift(home: Path) -> list[str]:
     """Template files and config.toml keys that `home` lacks (what sync would add)."""
-    copies, missing, _, _ = _profile_plan(home)
-    return [f"missing {rel}" for rel in copies] + \
+    copies, replacements, missing, _, _ = _profile_plan(home)
+    return [f"missing {rel}" for rel in copies] + [f"stale {rel}" for rel in replacements] + \
         [f"missing key config.toml {'.'.join(k[0])}" for k in missing]
 
 
 def sync(home: Path, dry_run: bool = False) -> int:
     """Copy missing template settings files into `home` and add missing config.toml keys.
-    Never overwrites a file or rewrites an existing key."""
+    Replaces known retired copies; never rewrites an existing key."""
     try:
-        copies, missing, new, error = _profile_plan(home)
+        copies, replacements, missing, new, error = _profile_plan(home)
     except C.ConfigError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -643,6 +651,17 @@ def sync(home: Path, dry_run: bool = False) -> int:
         if not dry_run:
             try:
                 (home / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(C.TEMPLATE / rel, home / rel)
+            except OSError as e:
+                print(f"error: cannot write {home / rel}: {e.strerror or e}", file=sys.stderr)
+                return 1
+    for rel in replacements:
+        print(f"{would}replace {rel}")
+        if not dry_run:
+            if hashlib.sha256((home / rel).read_bytes()).hexdigest() not in RETIRED[rel]:
+                print(f"skip {rel}: edited since sync checked it")
+                continue
+            try:
                 shutil.copyfile(C.TEMPLATE / rel, home / rel)
             except OSError as e:
                 print(f"error: cannot write {home / rel}: {e.strerror or e}", file=sys.stderr)
@@ -660,7 +679,7 @@ def sync(home: Path, dry_run: bool = False) -> int:
     if error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    if not copies and not missing:
+    if not copies and not replacements and not missing:
         print(f"profile {home} is in sync with {C.TEMPLATE}")
     return 0
 

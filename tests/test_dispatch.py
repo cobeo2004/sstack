@@ -1069,3 +1069,37 @@ class DeciderTests(FakeCliBase):
         code, out, err = self.dispatch("review", "--panel", "--dry-run")
         self.assertEqual(code, 0, err)
         self.assertEqual(out.count("headless:"), 2, out)
+
+
+class SharedCheckout(FakeCliBase):
+    rep = WriteLockTests.rep
+    go = WriteLockTests.go
+    def test_shared_payload_and_implement_isolation(self):
+        self.example()
+        self.repo_cfg('[role.integrate]\nharness="claude"\nmodel="sonnet"\ncheckout="shared"\n')
+        for role, expected in (("integrate", None), ("implement", "worktree")):
+            code, out, err = self.go(role, role, "--route", env=T3)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)["calls"][0]["args"].get("isolation"), expected)
+
+    def test_shared_writer_excludes_isolated_writer(self):
+        self.example()
+        self.repo_cfg('[role.integrate]\nharness="claude"\nmodel="sonnet"\ncheckout="shared"\n')
+        d = self.root / ".sstack/steps/implement"
+        d.mkdir(parents=True)
+        (d / "step.toml").write_text("max_agents = 2\n")
+        self.assertEqual(self.go("implement", "one", "--step", "implement", "--files", "a.py", env=T3)[0], 4)
+        integrate = self.root / ".sstack/steps/integrate"
+        integrate.mkdir(parents=True)
+        (integrate / "step.toml").write_text("max_agents = 2\n")
+        self.assertEqual(self.go("integrate", "two", "--step", "integrate", "--files", "b.py", env=T3)[0], 5)
+
+    def test_isolated_writer_waits_for_shared_writer(self):
+        self.example()
+        self.repo_cfg('[role.integrate]\nharness="claude"\nmodel="sonnet"\ncheckout="shared"\n')
+        for step in ("implement", "integrate"):
+            d = self.root / ".sstack/steps" / step
+            d.mkdir(parents=True)
+            (d / "step.toml").write_text("max_agents = 2\n")
+        self.assertEqual(self.go("integrate", "one", "--step", "integrate", "--files", "a.py", env=T3)[0], 4)
+        self.assertEqual(self.go("implement", "two", "--step", "implement", "--files", "b.py", env=T3)[0], 5)
