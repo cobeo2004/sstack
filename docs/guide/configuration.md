@@ -128,11 +128,13 @@ Lowest first. A later layer wins.
 
 ## The template and `sstack-config sync`
 
+Sync prints `replace <rel>` for an unchanged retired template copy; dry-run prints `would replace <rel>`. Edited files stay untouched.
+
 `<sstack>/defaults/` is the template, not a layer: it ships harnesses `pi`, `codex`, `claude`,
-`cursor`; roles `scout`, `investigate`, `plan`, `implement`, `review`; ADEs `t3`, `orca`,
-`conductor`, `cursor`; the steps `recon`, `plan`, `implement`, `gate`, `review`, `pr`; no tiers.
+`cursor`; roles `scout`, `investigate`, `plan`, `implement`, `integrate`, `review`; ADEs `t3`, `orca`,
+`conductor`, `cursor`; the steps `recon`, `plan`, `implement`, `integrate`, `gate`, `review`, `pr`; no tiers.
 `sstack-install` runs `sstack-config sync`, which copies every template `.toml` and `.md` file your
-home lacks and adds `config.toml` keys it lacks. It never overwrites a file or a key, so run it
+home lacks and adds `config.toml` keys it lacks. Apart from retired unedited templates, it never overwrites a file or a key, so run it
 again after a `git pull` to pick up new settings; `--dry-run` lists what it would do:
 
 ```sh

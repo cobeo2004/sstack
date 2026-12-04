@@ -189,7 +189,7 @@ A missing skill never fails the dispatch: stderr `sstack-dispatch: skill <name> 
 
 Dispatch creates the run dir (`run.json`, `baseline.json`) and bakes `--run-dir` into each `record`
 command. Read-only calls merge `[delegate.readonly_args]` (never worktree isolation); write calls
-merge `[delegate.write_args]` (T3: `isolation = "worktree"`). `{task}` in the args is the child's task
+merge `[delegate.write_args]` unless the write role sets `checkout = "shared"` (T3: `isolation = "worktree"`). `{task}` in the args is the child's task
 text, with absolute brief and report paths (worktree children don't see `.sstack/runs/`):
 `Read the brief at <BRIEF> and do exactly what it says. Write your report to <REPORT>. If you cannot
 write files, return the full report as your final message.` (the payload fixtures predate the last
@@ -247,12 +247,13 @@ reports ADEs only. `sstack-doctor` validates the table and WARNs when a template
 
 ## Write lock
 
-One writer per checkout. `.sstack/runs/implement.lock` holds every live holder in one JSON object:
+One writer per checkout. A role with `checkout = "shared"` drops write_args from its payload and its lock holder counts as not isolated. `.sstack/runs/implement.lock` holds every live holder in one JSON object:
 
 ```json
 {"holders": [{"owner": ".sstack/runs/20261110-fix-login",
               "run": ".sstack/runs/20261110-fix-login/dispatch/1610-implement",
-              "role": "implement", "files": ["lib/x.py"], "started": 1794225600.0}]}
+              "role": "implement", "files": ["lib/x.py"], "started": 1794225600.0,
+              "shared": false}]}
 ```
 
 Every dispatch of a role that is not read-only (`READONLY_ROLES`: `scout`, `investigate`, `plan`,
@@ -271,6 +272,8 @@ exit 5, stderr `BUSY: <holder run> <files>; nothing started`, nothing created or
 - the ADE or session harness does not isolate write children: `write_args.isolation` unset (`cursor`,
   headless, local, a hook), or any member is one it runs as a shell command (`[delegate.shell]`,
   `[session.shell]`), or
+- a live holder has `"shared": true`: a `checkout = "shared"` role (`integrate`) is checking this
+  checkout, so no other run may land work in it until that holder leaves, or
 - the live holders reach the step's `max_agents` (`1` when no `--step` named one), or
 - `--files` overlap a holder's. A side with no `--files` is unknown, so it overlaps.
 

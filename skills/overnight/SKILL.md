@@ -49,7 +49,7 @@ For each run, in order:
 5. **Stuck.** `on_stuck = "draft"`: on `STOP: ask user` (loop cap) make one more attempt on the
    strongest tier. If that fails, commit the WIP and open a draft PR carrying the failure output
    and `assumptions.md`; a draft is never merged. `"park"` leaves the run stopped (R11).
-6. **CI red.** One fix attempt through implement → gate → review, capped by `loop_guard`, pushed
+6. **CI red.** One fix attempt through implement → integrate → gate → review, capped by `loop_guard`, pushed
    with a normal push. Still red → the PR stays open and the reason goes in the report (R8).
 
 After opening a PR, don't wait for CI. Record the URL and move on (R7).

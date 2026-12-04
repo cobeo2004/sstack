@@ -419,3 +419,8 @@ def resolve(cfg: dict, role: str) -> list[dict] | None:
             key = (impl[0]["harness"], impl[0]["model"])
             members = [m for m in members if (m["harness"], m["model"]) != key]
     return members or None
+
+
+def shared(cfg: dict, role: str) -> bool:
+    """Whether a write role edits the shared checkout."""
+    return cfg.get("role", {}).get(role, {}).get("checkout") == "shared"

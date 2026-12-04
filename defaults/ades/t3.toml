@@ -27,6 +27,7 @@ scout = "research"
 investigate = "research"
 plan = "research"
 implement = "implementation"
+integrate = "implementation"
 review = "review"
 
 [providers]                       # harness → T3 provider id

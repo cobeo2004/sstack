@@ -123,7 +123,7 @@ Expected (exit 0 when every line is `PASS`):
 PASS profile: <home>/.sstack has every template file and key
 PASS config loads: config and ADEs parse
 PASS no legacy files: none
-PASS roles resolve: implement → pi/opencode-go/deepseek-v4.1-flash; investigate → claude/sonnet; plan → claude/opus; review → codex/gpt-6.1-sol, claude/opus; scout → claude/haiku
+PASS roles resolve: implement → pi/opencode-go/deepseek-v4.1-flash; integrate → claude/sonnet; investigate → claude/sonnet; plan → claude/opus; review → codex/gpt-6.1-sol, claude/opus; scout → claude/haiku
 PASS harness CLIs: claude, codex, pi
 PASS active ADE: name None, why no adapter detected, delegate None, browser None, device None, capture None, note None
 PASS hooks executable: ok

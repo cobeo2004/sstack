@@ -36,7 +36,8 @@ runs exactly this order:
 | `recon` | — | role `investigate` | yes | — | 3 | |
 | `plan` | `recon` | role `plan` | yes | — | 2 | |
 | `implement` | `plan` | role `implement` | no | — | 1 | |
-| `gate` | `implement` | command: `sstack-gate --run "$SSTACK_RUN"` | no | `implement` | 0 | |
+| `integrate` | `implement` | role `integrate` | no | `implement` | 1 | |
+| `gate` | `integrate` | command: `sstack-gate --run "$SSTACK_RUN"` | no | `implement` | 0 | |
 | `review` | `gate` | role `review` | yes | `implement` | 2 | `min_score = 5` |
 | `pr` | `review` | inline, in this session | yes, locked | — | 0 | can't be disabled |
 
@@ -44,6 +45,8 @@ runs exactly this order:
 runs it inline in this session, `1` means no concurrency, `N` is a cap that
 `[rules] max_parallel` still limits. What each step does:
 [skills/work/steps.md](../../skills/work/steps.md).
+
+The integrate role checks combined work from two or more implement children in the shared checkout. A single implementer passes through to gate.
 
 ## A step folder
 
@@ -76,7 +79,7 @@ How the layers combine:
 - The file present decides the kind. A step the template does not ship needs exactly
   one of them; a role step also needs `role`.
 - A disabled step is bypassed: a step whose `after` names it takes that step's
-  `after`, transitively. Disabling `plan` gives `recon implement gate review pr`.
+  `after`, transitively. Disabling `plan` gives `recon implement integrate gate review pr`.
 
 `sstack-doctor` FAILs a bad folder: an `after` or `on_fail` naming no step, a cycle
 or two first steps, a custom step with both or neither of `brief.md`/`run.sh`, a role
@@ -97,7 +100,7 @@ sstack-workflow show --json | python3 -c 'import json, sys; print("chain:", " ".
 
 ```text
 # expect
-chain: recon plan implement dmm gate review pr
+chain: recon plan implement dmm integrate gate review pr
 ```
 
 Tracking it is the same as any command step; `on_fail = "implement"` sends a
@@ -134,7 +137,7 @@ sstack-workflow show --json | python3 -c 'import json, sys; d = json.load(sys.st
 
 ```text
 # expect
-chain: recon implement gate review pr
+chain: recon implement integrate gate review pr
 review min_score: 7 from repo
 ```
 
@@ -174,8 +177,7 @@ skipping is visible. The second call prints three lines: `GATE: wait for the use
 - `STOP: ask user` with exit 2 — the step failed `max_loops` times, or failed with
   no `on_fail`. Nothing continues; ask the user.
 
-`done` also releases this run's write-lock holder when it records the step that
-dispatched an implement, so the next implement into the same checkout is allowed.
+`done` releases this run's write-lock holder on every recorded step, pass or fail.
 
 ### The dispatch check
 
@@ -235,7 +237,7 @@ sstack-workflow show --json | python3 -c 'import json, sys; d = json.load(sys.st
 
 ```text
 # expect
-chain: recon plan implement gate review dmm pr
+chain: recon plan implement integrate gate review dmm pr
 dmm: role review <repo>/.sstack/steps/dmm/brief.md
 ```
 

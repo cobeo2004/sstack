@@ -47,9 +47,7 @@ diff range or PR and the lenses to apply.>
    did instead (or "none"). Include sstack wiki pages that were wrong, and anything the code
    doesn't show that a page should say; don't edit the wiki yourself.
 5. **Status** — `PASS`, `ISSUES` or `BLOCKED`, with evidence: each command run and
-   its trimmed output.
+   its trimmed output. For implement, report one narrow test command and its PASS/FAIL line.
 ```
 
-The orchestrator reads the report **and** the change itself — `git diff`, or
-`git -C <child worktree> diff` for a child in its own checkout — and re-runs the
-decisive checks itself before any gate.
+The orchestrator lands the diff, and `integrate` checks the combined work.

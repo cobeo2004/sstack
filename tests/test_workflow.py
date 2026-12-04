@@ -7,7 +7,7 @@ from test_dispatch import NO_T3
 import sstack_config as C
 
 WF = REPO / "bin" / "sstack-workflow"
-DEFAULT_CHAIN = ["recon", "plan", "implement", "gate", "review", "pr"]
+DEFAULT_CHAIN = ["recon", "plan", "implement", "integrate", "gate", "review", "pr"]
 
 
 class WorkflowBase(TempEnv):
@@ -102,7 +102,7 @@ class ResolveTests(WorkflowBase):
     def test_custom_command_step_is_inserted_after_its_target(self):
         self.step(self.repo(), "dmm", 'after = "implement"\non_fail = "implement"\n', run_sh="#!/bin/sh\nexit 0\n")
         d = self.show()
-        self.assertEqual(d["chain"], ["recon", "plan", "implement", "dmm", "gate", "review", "pr"])
+        self.assertEqual(d["chain"], ["recon", "plan", "implement", "dmm", "integrate", "gate", "review", "pr"])
         self.assertEqual(d["steps"]["dmm"]["kind"], "command")
 
     def test_custom_role_step_brief_nearest_layer_wins_whole(self):
@@ -119,12 +119,12 @@ class ResolveTests(WorkflowBase):
 
     def test_disabled_middle_step_is_bypassed(self):
         self.step(self.repo(), "plan", "enabled = false\n")
-        self.assertEqual(self.show()["chain"], ["recon", "implement", "gate", "review", "pr"])
+        self.assertEqual(self.show()["chain"], ["recon", "implement", "integrate", "gate", "review", "pr"])
 
     def test_two_customs_after_the_same_target_order_by_name(self):
         self.step(self.repo(), "zeta", 'after = "implement"\n', run_sh="#!/bin/sh\n")
         self.step(self.repo(), "alpha", 'after = "implement"\n', run_sh="#!/bin/sh\n")
-        self.assertEqual(self.show()["chain"][2:6], ["implement", "alpha", "zeta", "gate"])
+        self.assertEqual(self.show()["chain"][2:7], ["implement", "alpha", "zeta", "integrate", "gate"])
 
     def test_show_text_names_every_step(self):
         code, out, err = self.wf("show")
@@ -153,11 +153,11 @@ class DoneTests(WorkflowBase):
     def test_pass_moves_to_next(self):
         code, out, _ = self.done("implement")
         self.assertEqual(code, 0)
-        self.assertIn("next: gate", out)
+        self.assertIn("next: integrate", out)
         self.assertNotIn("GATE", out)
         state = json.loads((self.run_dir / "workflow.json").read_text())
         self.assertEqual(state["steps"]["implement"]["status"], "pass")
-        self.assertEqual(state["current"], "gate")
+        self.assertEqual(state["current"], "integrate")
 
     def test_gate_true_step_prints_gate(self):
         code, out, _ = self.done("plan")
@@ -270,7 +270,7 @@ class RunTests(WorkflowBase):
     def test_passing_command_step_moves_on(self):
         self.step(self.repo(), "dmm", 'after = "implement"\n', run_sh="#!/bin/sh\nexit 0\n")
         _, out, _ = self.wf("run", "dmm", "--run", str(self.run_dir))
-        self.assertIn("next: gate", out)
+        self.assertIn("next: integrate", out)
 
     def test_command_runs_from_the_repo_root(self):
         self.step(self.repo(), "dmm", 'after = "implement"\n',
@@ -355,7 +355,10 @@ class DispatchCheckTests(WorkflowBase):
         self.assertIn("do: sstack-dispatch plan --step plan", out)
         self.record_dispatch("implement")
         _, out, _ = self.done("implement")
-        self.assertIn(f"do: sstack-workflow run gate --run {shlex.quote(str(self.run_dir))}", out)
+        self.assertIn("next: integrate", out)
+        code, out, err = self.done("integrate", "--no-dispatch", "single implementer")
+        self.assertEqual(code, 0, err)
+        self.assertIn("do: sstack-workflow run gate --run", out)
         _, out, _ = self.done("gate")
         self.assertIn("do: sstack-dispatch review --step review", out)
 
@@ -431,7 +434,7 @@ class ProposeTests(WorkflowBase):
         _, out, _ = self.done("implement")
         self.assertIn("next: implement", out)
         _, out, _ = self.done("implement")
-        self.assertIn("next: gate", out)
+        self.assertIn("next: integrate", out)
 
     def test_gate_still_asks_after_proposal(self):
         self.assertEqual(self.propose(reply={"skip": ["recon"], "panel_size": 2})[0], 0)
@@ -470,3 +473,24 @@ class OutcomeTests(WorkflowBase):
         self.assertEqual([(r["step"], r["gate"], r["score"]) for r in rows],
                          [("implement", "fail", None), ("review", "pass", 9)])
         self.assertTrue(all(set(r) == {"ts", "step", "gate", "score"} for r in rows))
+
+class IntegrateStep(WorkflowBase):
+    propose = ProposeTests.propose
+    stored = ProposeTests.stored
+    def test_integrate_defaults_and_disable(self):
+        s = self.show()['steps']['integrate']
+        self.assertEqual((s['role'], s['gate'], s['on_fail'], s['max_agents'], s['max_loops']),
+                         ('integrate', False, 'implement', 1, 2))
+        self.step(self.repo(), 'integrate', 'enabled = false\n')
+        self.assertEqual(self.show()['chain'], ['recon', 'plan', 'implement', 'gate', 'review', 'pr'])
+
+    def test_integrate_skip_and_gate_protection(self):
+        self.assertEqual(self.propose(payload={'skip': ['integrate']})[0], 0)
+        self.assertEqual(self.stored()['skip'], ['integrate'])
+        self.assertEqual(self.propose(payload={'skip': ['gate']})[0], 1)
+
+    def test_single_implementer_is_recorded(self):
+        code, out, err = self.wf('done', 'integrate', '--run', str(self.run_dir), '--no-dispatch', 'single implementer')
+        self.assertEqual(code, 0, err)
+        self.assertIn('next: gate', out)
+        self.assertIn('integrate: no dispatch (single implementer)', (self.run_dir / 'progress.md').read_text())

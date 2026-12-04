@@ -269,7 +269,7 @@ def native(a: dict, member: dict) -> bool:
 
 
 def tool_call(a: dict, role: str, readonly: bool, member: dict, title: str, brief: str, report: str,
-              record: str, command: str | None = None) -> dict:
+              record: str, command: str | None = None, shared: bool = False) -> dict:
     """`command`: the member's headless command line, for a member the ADE can't host (not `native`)."""
     d = a["toml"]["delegate"]
     if command is not None:
@@ -282,7 +282,7 @@ def tool_call(a: dict, role: str, readonly: bool, member: dict, title: str, brie
               "ade_role": d.get("roles", {}).get(role, role), "provider": provider, "model": model,
               "options": options}
     values["task"] = fill(TASK, values)
-    args = {**d.get("args", {}), **d.get("readonly_args" if readonly else "write_args", {})}
+    args = {**d.get("args", {}), **(d.get("readonly_args", {}) if readonly else ({} if shared else d.get("write_args", {})))}
     call = {"member": key(member), "tool": d["name"], "load_hint": d.get("load_hint"), "args": fill(args, values)}
     if note:
         call["note"] = note

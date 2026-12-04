@@ -68,6 +68,7 @@ Skill keys (R19–R21; read by `lib/sstack_skills.py`, never validated by the lo
 
 | file | key | meaning |
 |---|---|---|
+| `roles/<role>.toml` | `checkout = "shared"` | write roles only; omit ADE or harness write_args so the child edits the shared checkout |
 | `roles/<role>.toml` | `skills = []` | skill names every child of the role uses; none by default |
 | `config.toml` | `[skills.kinds] <kind> = []` | skill names for a work kind (built-in or `[routing.kinds]`) |
 | `project.toml` | `[practices] "<glob>" = []` | for `--files` matching the glob: skill names, or doc paths / URLs (any entry with a `/` or ending `.md`) passed through as "read" links |
@@ -327,17 +328,19 @@ A code file no layer has prints `# template: <sstack>/defaults/…`. The bare li
 
 ## The profile template and `sstack-config sync`
 
+Sync replaces a home file whose SHA-256 bytes match a retired version of that same template path, printing `replace <rel>` (or `would replace <rel>` in dry-run). Other existing files are untouched; drift reports such files as `stale <rel>`.
+
 `<sstack>/defaults/` is the profile template, not a layer. `sstack-install` runs `sync`; users and
 agents then edit `~/.sstack` directly. At runtime the template is read only for code files
 (`steps/*/run.sh`, `ades/*.hook`, see `source()`), `steps()`' `builtin`, the ADE sort key, and
-sync itself, so a `git pull` delivers fixes to code but never changes a profile value.
+sync itself, except for retired unedited templates, so a `git pull` delivers fixes without changing customized profile values.
 
 ```
 sstack-config sync [--dry-run]
 ```
 
 - Files: every template file ending `.toml` or `.md` that home lacks is copied (parent dirs made).
-  An existing file or symlink is never overwritten. `run.sh`, `*.hook` and `hooks/pi-sstack.ts`
+  An existing file is replaced only when its bytes match a retired version of that same template path; symlinks are never overwritten. `run.sh`, `*.hook` and `hooks/pi-sstack.ts`
   are not copied (they resolve from the template).
 - Keys, `config.toml` only: with no `config.toml` in home it is a plain copy. A legacy home
   `config.toml` refuses the whole sync (exit 1, the migrate hint), writing nothing. Otherwise each
@@ -349,7 +352,7 @@ sstack-config sync [--dry-run]
   `config.toml` and it prints `config.toml: cannot add <keys> automatically; copy them from
   <template>` and exits 1 (missing files are still copied). Existing keys are never rewritten;
   `step.toml` and other files sync per file only.
-- Output: `copy <rel>` / `add config.toml <key>` per item (`would …` under `--dry-run`), or
+- Output: `copy <rel>` / `replace <rel>` / `add config.toml <key>` per item (`would …` under `--dry-run`), or
   `profile <home> is in sync with <template>`.
 
 `sstack-doctor`'s first check, `profile`, FAILs without a profile and WARNs `drift: missing <rel>,

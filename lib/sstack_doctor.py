@@ -53,6 +53,9 @@ def _legacy(root):
 
 def _roles(root):
     cfg = load(root)
+    for role, spec in cfg.get("role", {}).items():
+        if "checkout" in spec and (spec["checkout"] != "shared" or role in READONLY_ROLES):
+            raise ConfigError(f"roles/{role}.toml: checkout must be shared and is allowed only for write roles")
     out = [f"{r} → {', '.join(A.key(m) for m in resolve(cfg, r) or []) or 'local'}" for r in sorted(cfg.get("role", {}))]
     out += [f"{r} → local (no roles/{r}.toml)" for r in sorted((READONLY_ROLES | {"implement"}) - set(cfg.get("role", {})))]
     out += [f"{v['id']} → {', '.join(A.key({**m, 'variant': None}) for m in R.variant_members(cfg, v)) or 'local'}"
@@ -261,6 +264,11 @@ def _workflow(root):
         else:
             if cap > ceiling:
                 warns.append(f"{n}: max_agents {cap} > rules.max_parallel {ceiling}")
+    if "pr" in chain:
+        for n in chain[chain.index("pr") + 1:]:
+            if specs[n]["builtin"]:
+                after = specs[n]["spec"].get("after")
+                warns.append(f"{n} after pr (after = {after!r}); fix steps/{n}/step.toml or re-sync stale files")
     if not chain:
         problems.append("no steps: defaults/steps/ is missing, or every step is disabled")
     firsts = [n for n in sorted(specs) if n in on and not (specs[n]["spec"].get("after") or "")]

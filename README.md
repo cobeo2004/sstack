@@ -19,9 +19,9 @@ sstack is a set of 15 portable `SKILL.md` skills plus a small stdlib-Python tool
 Any step can be delegated to another harness and model. For example, implement runs on pi + DeepSeek while review runs on a codex + claude panel. Small TOML files, one per role, harness, tier and ADE, control the routing.
 
 - **One entry point.** The `sstack` skill routes each request to the right skill or playbook. It also loads repo context and accepted lessons, and enforces the verification and delegation rules.
-- **Gated steps.** The workflow is a chain of step folders (`steps/<name>/step.toml`) resolved across four config layers, so a repo can add, disable, reorder or re-gate a step. Out of the box, `work` runs features, bug fixes, refactors, perf work, and multi-phase migrations through recon → plan → implement → gate → review → pr.
+- **Gated steps.** The workflow is a chain of step folders (`steps/<name>/step.toml`) resolved across four config layers, so a repo can add, disable, reorder or re-gate a step. Out of the box, `work` runs features, bug fixes, refactors, perf work, and multi-phase migrations through recon → plan → implement → integrate → gate → review → pr.
 - **A gate that means it.** `sstack-gate` runs the base branch's `verify` commands, blocks edits to protected files, and with `--pr` requires before/after evidence.
-- **Route by role.** `sstack-dispatch` maps the roles `scout`, `investigate`, `plan`, `implement`, and `review` to a harness and model. Inside an ADE (T3 Code, Orca, Conductor) a delegated run becomes that ADE's own child task; elsewhere it runs a headless CLI.
+- **Route by role.** `sstack-dispatch` maps the roles `scout`, `investigate`, `plan`, `implement`, `integrate`, and `review` to a harness and model. Inside an ADE (T3 Code, Orca, Conductor) a delegated run becomes that ADE's own child task; elsewhere it runs a headless CLI.
 - **Read-only by default.** Scout, investigate, plan, and review run in read-only mode. The dispatcher warns you if one of them changes the working tree anyway.
 - **Lessons that turn into structure.** `reflect` records your corrections as lessons. A lesson seen twice is proposed as an edit to a skill, `AGENTS.md`, or a check, so it stops being just another note. Repo lessons land in one `## Things agents get wrong` section of `AGENTS.md`, each naming the check that enforces it.
 - **A wiki agents can afford.** Descriptive knowledge (how parts connect, why, gotchas) lives in the sstack wiki as short linked Markdown pages. Agents read a generated index, one line per page, and `sstack-wiki` rebuilds it, lists backlinks and lints links.
@@ -37,7 +37,7 @@ flowchart LR
     U[Request] --> R[sstack router]
     R --> W[work: playbook]
     R --> O[how / why / review / diagram / ...]
-    W --> S0[recon] --> S1[plan] --> S2[implement] --> S3[gate] --> S4[review] --> S5[pr]
+    W --> S0[recon] --> S1[plan] --> S2[implement] --> SI[integrate] --> S3[gate] --> S4[review] --> S5[pr]
     S2 -. "dispatch implement (ADE or headless)" .-> H[(pi / codex / claude / cursor<br/>ADE child or headless CLI)]
     S4 -. review panel .-> H
 ```
@@ -99,7 +99,7 @@ Install sstack (https://github.com/cobeo2004/sstack) on this machine.
    says legacy config, ask me, then run `<sstack>/bin/sstack-config migrate`.
 5. Show which harness and model each role resolves to:
    `<sstack>/bin/sstack-dispatch <role> --brief /dev/null --report /dev/null --dry-run`
-   for each of scout, investigate, plan, implement and review. A role that
+   for each of scout, investigate, plan, implement, integrate and review. A role that
    prints `local` (exit 3) isn't an error: it runs in your own session.
 6. Print the SessionEnd hook snippet the installer showed, and ask me whether I
    want automatic reflect turned on.
@@ -290,7 +290,7 @@ flowchart TD
     subgraph WORK [work: the chain resolved from steps/]
         R0[recon] --> G0{GATE}
         G0 --> R1[plan + answer key] --> G1{GATE}
-        G1 --> R2[implement] --> R3{gate: sstack-gate}
+        G1 --> R2[implement] --> RI[integrate] --> R3{gate: sstack-gate}
         R3 -->|FAIL| R2
         R3 --> R4[review] --> G3{GATE}
         G3 --> R5[pr] --> G4{GATE}

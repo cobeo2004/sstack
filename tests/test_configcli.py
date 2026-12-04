@@ -541,3 +541,57 @@ model = "opus"
         self.assertTrue(tier.startswith("# strong tier: the big model\n"), tier)
         self.assertNotIn("strong tier", (self.home / ".sstack/config.toml").read_text())
         self.assertEqual(C.load(None)["tier"]["strong"]["model"], "opus")
+
+
+class SyncRetired(TempEnv):
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.home / ".sstack")
+
+    run_cli = ConfigCliTests.run_cli
+    def old_gate(self):
+        p = self.home / '.sstack/steps/gate/step.toml'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes((C.TEMPLATE / 'steps/gate/step.toml').read_bytes().replace(b'after = "integrate"', b'after = "implement"'))
+        return p
+
+    def test_retired_replaced(self):
+        p = self.old_gate()
+        self.assertIn('replace steps/gate/step.toml', self.run_cli('sync'))
+        self.assertEqual(p.read_bytes(), (C.TEMPLATE / 'steps/gate/step.toml').read_bytes())
+
+    def test_edited_and_dry_run_untouched(self):
+        p = self.old_gate()
+        old = p.read_bytes()
+        self.assertIn('would replace steps/gate/step.toml', self.run_cli('sync', '--dry-run'))
+        self.assertEqual(p.read_bytes(), old)
+        p.write_bytes(old + b'# edited\n')
+        self.run_cli('sync')
+        self.assertEqual(p.read_bytes(), old + b'# edited\n')
+
+    def test_old_t3_adapter_replaced(self):
+        import subprocess
+        p = self.home / '.sstack/ades/t3.toml'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        old = (C.TEMPLATE / 'ades/t3.toml').read_bytes().replace(b'integrate = "implementation"\n', b'')
+        p.write_bytes(old)
+        self.assertIn('replace ades/t3.toml', self.run_cli('sync'))
+        self.assertIn(b'integrate = "implementation"', p.read_bytes())
+
+    def test_edit_during_sync_survives(self):
+        import contextlib, io
+        from unittest.mock import patch
+        p = self.old_gate()
+        plan = M._profile_plan
+        def plan_then_edit(home):
+            out = plan(home)
+            p.write_bytes(p.read_bytes() + b'# edited during sync\n')
+            return out
+        with patch.object(M, '_profile_plan', plan_then_edit), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(M.sync(self.home / '.sstack'), 0)
+        self.assertIn(b'# edited during sync', p.read_bytes())
+
+    def test_retired_hashes_exclude_current(self):
+        import hashlib
+        for path, hashes in M.RETIRED.items():
+            self.assertNotIn(hashlib.sha256((C.TEMPLATE / path).read_bytes()).hexdigest(), hashes)

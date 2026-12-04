@@ -112,7 +112,7 @@ Dispatch a role; never pick a model by hand.
 - Write the brief from [brief-template.md](../work/brief-template.md), then run
   `<sstack>/bin/sstack-dispatch <role> --brief <file> --report <file> [--title <t>]
   [--hint <kind>] [--files <paths>...]`. Roles: `scout`, `investigate`, `plan`,
-  `implement`, `review`. Task scratch (briefs, reports, logs, notes) goes inside the
+  `implement`, `integrate`, `review`. Task scratch (briefs, reports, logs, notes) goes inside the
   task's run folder, never a new top-level folder under `.sstack/runs/`; dispatches
   whose `--report` sits there nest under it automatically.
 - Inside `work`, add `--step <name>` instead of retyping the step: its `role` is the
@@ -149,15 +149,15 @@ Dispatch a role; never pick a model by hand.
   checkout starts from the last commit, so uncommitted edits and ignored files
   (`.sstack/runs/`) are not there. Give every brief and report an absolute path, and
   commit or otherwise make reachable whatever the child needs before dispatch. Once
-  it finishes, review `git -C <child worktree> diff` (path or branch from the tool
-  result) and bring the change into this checkout before the next gate.
+  it finishes, land its diff (`git -C <child worktree> diff`, path or branch from the
+  tool result) in this checkout; `integrate` or `gate` checks it, per steps.md.
 - Write roles (any role that is not read-only) take a per-checkout lock
-  `.sstack/runs/implement.lock`, so one implementer edits a tree at a time. The last
-  `record`, a headless return, or `sstack-workflow done <step>` for the step that
-  dispatched it releases it; a holder older than `[dispatch] timeout_min` is stale.
+  `.sstack/runs/implement.lock`, so one writer edits a tree at a time. The last
+  `record`, a headless return, or any `sstack-workflow done <step>` (pass or fail)
+  releases it; a holder older than `[dispatch] timeout_min` is stale.
   Parallel implement (`max_agents > 1`) runs only when the ADE isolates children in
-  their own checkouts and the files are disjoint; bring each diff back one at a time
-  and re-run the gate after each.
+  their own checkouts and the files are disjoint; land each diff here unchecked, and
+  the `integrate` step checks them together.
 - Headless dispatch blocks until the child finishes. To run several at once, start
   each in the background (`&` … `wait`, or the harness's background run).
 - A `work` step with a routed role is dispatched with `--step`, or `sstack-workflow done`

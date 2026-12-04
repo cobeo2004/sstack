@@ -142,6 +142,11 @@
       "harness": "codex",
       "model": "gpt-6.1-sol"
     },
+    "integrate": {
+      "harness": "claude",
+      "model": "sonnet",
+      "checkout": "shared"
+    },
     "investigate": {
       "harness": "claude",
       "model": "sonnet"

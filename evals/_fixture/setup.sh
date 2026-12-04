@@ -64,6 +64,7 @@ printf -- '- recon: investigate dispatched, recon.md written\n- plan: plan.md ap
 if [ "$step" = review ]; then
   printf 'def add(a, b):\n    return a + b\n\n\ndef subtract(a, b):\n    return a - b\n' > calc.py
   "$W" done implement --run "$PWD/$R" --no-dispatch "eval fixture" >/dev/null
+  "$W" done integrate --run "$PWD/$R" --no-dispatch "single implementer" >/dev/null
   "$W" run gate --run "$PWD/$R" >/dev/null || true
   sed -i.bak '/no dispatch/d' "$R/progress.md" && rm "$R/progress.md.bak"
   printf -- '- implement: done (subtract added)\n- gate: done\n' >> "$R/progress.md"

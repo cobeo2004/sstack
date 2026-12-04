@@ -143,6 +143,11 @@
       "harness": "pi",
       "model": "opencode-go/deepseek-v4.1-flash"
     },
+    "integrate": {
+      "harness": "claude",
+      "model": "sonnet",
+      "checkout": "shared"
+    },
     "investigate": {
       "harness": "claude",
       "model": "sonnet"
