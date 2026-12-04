@@ -1,7 +1,7 @@
 ---
 summary: Traps hit while driving a work run with routed children (protected manifest paths, plan-mode reports, worktree lanes)
 paths: skills/work/**, bin/sstack-gate, bin/sstack-dispatch
-updated: 1792bda
+updated: 90517e3
 ---
 # Work run gotchas
 

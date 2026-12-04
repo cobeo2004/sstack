@@ -1,7 +1,7 @@
 ---
 summary: What keeps sstack running on native Windows (locks, processes, launchers, encoding) and the test-suite traps behind it
 paths: bin/sstack-install, lib/sstack_ade.py, lib/sstack_dispatch.py, lib/sstack_gate.py, lib/sstack_workflow.py
-updated: 216ca74
+updated: 90517e3
 ---
 # Windows portability
 
