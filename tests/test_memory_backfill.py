@@ -1,13 +1,18 @@
-"""Backfill: the per-source transcript adapters (docs/spec/memory.md, R11, A11)."""
+"""Backfill: the per-source transcript adapters (R11, A11) and the backfill command (R10, R12, R13; docs/spec/memory.md)."""
+import contextlib
+import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 import helpers
 import sstack_memory as M
+from test_memory_remember import RememberEnv
 
 TRANSCRIPTS = helpers.FIXTURES / 'memory' / 'transcripts'
 
@@ -150,3 +155,366 @@ class Adapters(BackfillEnv):
         path = next(folder.rglob('*.jsonl'))
         rows = M.transcript_messages('pi', path)
         self.assertEqual([(n, role) for n, role, _, _ in rows], [(3, 'user'), (5, 'assistant')])
+
+
+# ---- the backfill command: dry run, --yes, --via headless, --ingest (S15, S16) ----------------------
+
+TODAY = '2026-12-05'
+AKIA = 'AKIA' + 'ABCDEFGHIJKLMNOP'  # synthetic, built here so no key-shaped literal sits in the repo
+
+
+def ago(days):
+    return (date.fromisoformat(TODAY) - timedelta(days=days)).isoformat()
+
+
+class RunEnv(BackfillEnv):
+    """A backfill run with today pinned to TODAY; the remember helpers come from test_memory_remember."""
+    install, make_store, bridged = RememberEnv.install, RememberEnv.make_store, RememberEnv.bridged
+
+    def setUp(self):
+        super().setUp()
+        today = mock.patch.object(M, 'remember_today', return_value=TODAY)
+        today.start()
+        self.addCleanup(today.stop)
+
+    def claude(self, ident, day, texts, append=False):
+        """A claude transcript for this repo: alternating user/assistant `texts`, all at noon local on `day`."""
+        stamp = datetime.fromisoformat(f'{day}T12:00:00').astimezone().isoformat()
+        rows = [json.dumps({'type': role, 'sessionId': ident, 'cwd': str(self.root), 'timestamp': stamp,
+                            'message': {'role': role, 'content': text}})
+                for role, text in zip(('user', 'assistant') * len(texts), texts)]
+        path = self.home / '.claude' / 'projects' / '-repo' / f'{ident}.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a' if append else 'w', encoding='utf-8', newline='') as f:
+            f.write('\n'.join(rows) + '\n')
+        return path
+
+    def cli(self, *args):
+        out, err, cwd = io.StringIO(), io.StringIO(), os.getcwd()
+        os.chdir(self.root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = M.main(['backfill', *args])
+        finally:
+            os.chdir(cwd)
+        return code, out.getvalue(), err.getvalue()
+
+    def run_dir(self):
+        runs = sorted((self.root / '.sstack' / 'runs').glob('memory-backfill-*'))
+        return runs[-1]
+
+    def write_run(self, *args):
+        code, out, err = self.cli('--yes', '--source', 'claude', *args)
+        self.assertEqual((code, err), (0, ''))
+        return self.run_dir(), out
+
+    def report(self, run, day, summary):
+        (run / f'day-{day}' / 'report.md').write_text(f'# report\n\nSUMMARY: {summary}\n', encoding='utf-8')
+
+    def ingest(self, run=None):
+        code, out, err = self.cli('--ingest', *([run.name] if run else []))
+        self.assertEqual(err, '')
+        return code, out
+
+    def ledger_rows(self):
+        return M.ledger(self.root)
+
+    def history(self, day):
+        path = M.paths(self.root)['repo'] / 'history' / f'{day}.md'
+        return path.read_text(encoding='utf-8') if path.exists() else None
+
+
+class DryRun(RunEnv):
+    def test_counts_tokens_model(self):
+        self.place_all()
+        cursor = next((self.home / '.cursor').rglob('*.jsonl'))
+        os.utime(cursor, (1796007600, 1796007600))  # 2026-11-30: cursor is dated by mtime
+        before = sorted(p for p in self.root.rglob('*') if '.git' not in p.parts)
+        code, out, err = self.cli()
+        self.assertEqual((code, err), (0, ''))
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith(f'backfill dry run: {ago(30)} .. {ago(1)} (today excluded'))
+        for source in M.SOURCES:
+            self.assertIn(f'{source}: 1 sessions, 2 messages, 1 days', lines)
+        self.assertIn('scout model: claude/haiku (role default)', lines)
+        plan = M.backfill_plan(self.root)
+        chars = len(M.extract_text(plan['days']['2026-11-30']['sessions']))
+        self.assertIn(f'estimate: ~{chars // 4} input tokens, 1 scout calls (estimate)', lines)
+        self.assertIn('2026-11-30: 5 sessions, 10 messages → history (bridge off: remember not installed)', lines)
+        self.assertEqual(lines[-1], 'dry run: nothing written; add --yes to write the extracts and briefs')
+        self.assertEqual(sorted(p for p in self.root.rglob('*') if '.git' not in p.parts), before)  # nothing written
+
+    def test_consolidation_cli_line(self):
+        self.claude('s1', ago(2), ['hello', 'hi'])
+        found = lambda name: '/bin/claude' if name == 'claude' else None
+        with mock.patch.object(M.shutil, 'which', side_effect=found):
+            code, out, _ = self.cli('--source', 'claude')
+        self.assertEqual(code, 0)
+        self.assertIn('consolidation needs a Claude/Codex session start (claude CLI: found, codex CLI: missing)',
+                      out.splitlines())
+
+    def test_skipped_files_listed(self):
+        bad = self.write(self.home, '.claude/projects/-repo/garbage.jsonl', 'not json\n')
+        _, out, _ = self.cli('--source', 'claude')
+        self.assertIn(f'skipped: {bad}: unknown format', out.splitlines())
+        self.assertIn('nothing new to import', out.splitlines())
+
+    def test_remember_split_in_dry_run(self):
+        self.bridged()
+        self.claude('s1', ago(1), ['recent'])
+        self.claude('s2', ago(9), ['older'])
+        _, out, _ = self.cli('--source', 'claude')
+        self.assertIn(f'{ago(1)}: 1 sessions, 1 messages → remember', out.splitlines())
+        self.assertIn(f'{ago(9)}: 1 sessions, 1 messages → history (older than 7 days)', out.splitlines())
+
+    def test_usage_errors_exit_1(self):
+        for args in (['--since', '3y'], ['--source', 'orca'], ['--scope', 'project'], ['--via', 'headless']):
+            with self.subTest(args):
+                code, out, err = self.cli(*args)
+                self.assertEqual((code, out), (1, ''))
+                self.assertTrue(err.startswith('sstack-memory: '))
+
+    def test_off_exit_3(self):
+        os.environ['SSTACK_MEMORY'] = '0'
+        self.assertEqual(self.cli()[0], 3)
+
+
+class Extract(RunEnv):
+    def test_yes_writes_extracts_briefs_manifest(self):
+        self.claude('s1', ago(2), ['first-user', 'first-assistant'])
+        self.claude('s2', ago(3), ['second-user'])
+        run, _ = self.write_run()
+        manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['scope'], None)
+        self.assertEqual(sorted(manifest['days']), [ago(3), ago(2)])
+        day = manifest['days'][ago(2)]
+        self.assertEqual((day['report'], day['dest']), (f'day-{ago(2)}/report.md', 'history'))
+        session = M.sessions(self.root, ['claude'])[0]
+        marker = next(s.marker for s in session if s.id == 's1')
+        self.assertEqual(day['sources'], [{'source': 'claude', 'id': 's1', 'marker': marker}])
+        extract = (run / f'day-{ago(2)}' / 'extract.md').read_text(encoding='utf-8')
+        self.assertEqual(extract, '## claude s1\n\nuser: first-user\n\nassistant: first-assistant\n')
+        brief = (run / f'day-{ago(2)}' / 'brief.md').read_text(encoding='utf-8')
+        self.assertIn(str(run / f'day-{ago(2)}' / 'extract.md'), brief)
+        self.assertIn('SUMMARY:', brief)
+        self.assertEqual(self.ledger_rows(), [])  # --yes only prepares; the ledger moves on ingest
+
+    def test_prints_one_dispatch_line_per_day(self):
+        self.claude('s1', ago(2), ['a'])
+        self.claude('s2', ago(3), ['b'])
+        run, out = self.write_run()
+        lines = [l for l in out.splitlines() if l.startswith('sstack-dispatch ')]
+        self.assertEqual(len(lines), 2)
+        folder = run / f'day-{ago(3)}'
+        self.assertEqual(lines[0], f'sstack-dispatch scout --brief {folder / "brief.md"} --report {folder / "report.md"} '
+                                   f'--title "sstack memory backfill {ago(3)}"')
+        self.assertEqual(out.splitlines()[-1], f'then: sstack-memory backfill --ingest {run.name}')
+
+    def test_extract_has_no_secret(self):
+        self.claude('s1', ago(2), [f'export AWS_KEY={AKIA}', f'the id is {AKIA} ok'])
+        run, _ = self.write_run()
+        extract = (run / f'day-{ago(2)}' / 'extract.md').read_text(encoding='utf-8')
+        self.assertNotIn(AKIA, extract)
+        self.assertIn('[REDACTED:aws-access-token]', extract)
+
+    def test_via_headless_runs_each_day(self):
+        self.claude('s1', ago(2), ['a'])
+        self.claude('s2', ago(3), ['b'])
+        script = self.write(self.home, 'fake_dispatch.py', (  # logs its call; succeeds only for OK_DAY
+            'import json, os, sys\n'
+            'a = sys.argv[1:]\n'
+            'print(json.dumps({"argv": a, "cwd": os.getcwd(), "env": {k: os.environ.get(k) for k in '
+            '("SSTACK_MEMORY_BRIDGE", "SSTACK_REFLECT", "REMEMBER_NESTED_SUMMARIZER")}}))\n'
+            'if a[a.index("--title") + 1].endswith(os.environ["OK_DAY"]):\n'
+            '    open(a[a.index("--report") + 1], "w").write("SUMMARY: ok\\n")\n'
+            '    sys.exit(0)\n'
+            'sys.exit(4)\n'))
+        os.environ['OK_DAY'] = ago(2)
+        with mock.patch.object(M, 'DISPATCH', script):
+            code, out, err = self.cli('--yes', '--source', 'claude', '--via', 'headless')
+        self.assertEqual((code, err), (2, ''))  # one day's dispatch failed
+        run = self.run_dir()
+        self.assertIn(f'{ago(2)}: dispatch exit 0', out.splitlines())
+        self.assertIn(f'{ago(3)}: dispatch exit 4 (see {run / f"day-{ago(3)}" / "dispatch.log"})', out.splitlines())
+        call = json.loads((run / f'day-{ago(2)}' / 'dispatch.log').read_text(encoding='utf-8'))
+        self.assertEqual(call['argv'][0], 'scout')
+        self.assertEqual(call['argv'][-2:], ['--via', 'headless'])
+        self.assertEqual(Path(call['cwd']).resolve(), self.root)
+        self.assertEqual(call['env'], M.BRIDGE_GUARD)
+        for k in M.BRIDGE_GUARD: self.assertNotIn(k, os.environ)
+        self.assertTrue((run / f'day-{ago(2)}' / 'report.md').is_file())
+        self.assertEqual(self.ingest(), (0, f'{ago(3)}: skipped (no report at {run / f"day-{ago(3)}" / "report.md"})\n'
+                                            f'{ago(2)}: history\n'))
+
+
+class Ingest(RunEnv):
+    def test_remember_dest_past_days_appends(self):
+        store = self.bridged()
+        existing = store / f'today-{ago(2)}.md'
+        existing.write_text('## 09:00 | main\nlive entry\n', encoding='utf-8')
+        self.claude('s1', ago(2), ['a'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'backfilled-summary-marker')
+        acquire = M.RememberLock.acquire
+        with mock.patch.object(M.RememberLock, 'acquire', autospec=True, side_effect=acquire) as lock:
+            code, out = self.ingest()
+        self.assertEqual((code, out), (0, f'{ago(2)}: remember\n'))
+        self.assertEqual(lock.call_count, 1)
+        self.assertRegex(existing.read_text(encoding='utf-8'),
+                         r'\A## 09:00 \| main\nlive entry\n\n## 12:00 \| (main|master)\n'
+                         r'backfilled-summary-marker\n→ source claude:s1\n\Z')
+        self.assertFalse((store / f'today-{TODAY}.md').exists())  # never today
+        self.assertIsNone(self.history(ago(2)))
+
+    def test_history_fallback_without_bridge(self):
+        self.claude('s1', ago(2), ['a'])
+        self.claude('s2', ago(2), ['b'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'history-summary-marker')
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: history\n'))
+        self.assertEqual(self.history(ago(2)), 'history-summary-marker\n→ source claude:s1\n→ source claude:s2\n\n')
+        hits = M.recall(self.root, ['history-summary-marker'], ['history'])
+        self.assertEqual([h['source'] for h in hits], ['history'])
+
+    def test_only_last_n_days_to_remember(self):
+        store = self.bridged()
+        self.claude('s1', ago(1), ['a'])
+        self.claude('s2', ago(7), ['b'])
+        self.claude('s3', ago(8), ['c'])
+        run, _ = self.write_run()
+        dest = {d: v['dest'] for d, v in json.loads((run / 'manifest.json').read_text(encoding='utf-8'))['days'].items()}
+        self.assertEqual(dest, {ago(1): 'remember', ago(7): 'remember', ago(8): 'history'})
+        for d in dest: self.report(run, d, f'summary-{d}')
+        self.assertEqual(self.ingest()[0], 0)
+        self.assertTrue((store / f'today-{ago(1)}.md').is_file())
+        self.assertTrue((store / f'today-{ago(7)}.md').is_file())
+        self.assertFalse((store / f'today-{ago(8)}.md').exists())
+        self.assertIn(f'summary-{ago(8)}', self.history(ago(8)))
+
+    def test_done_day_to_history(self):
+        store = self.bridged()  # the fixture store has today-2026-11-30.done.md
+        self.place('claude', '.claude/projects')
+        self.claude('s1', ago(3), ['a'])
+        run, _ = self.write_run()
+        days = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))['days']
+        self.assertEqual((days['2026-11-30']['dest'], days[ago(3)]['dest']), ('history', 'remember'))
+        (store / f'today-{ago(3)}.done.md').write_text('consolidated since\n', encoding='utf-8')  # appears before ingest
+        self.report(run, '2026-11-30', 'done-day'); self.report(run, ago(3), 'late-done')
+        self.assertEqual(self.ingest(), (0, f'2026-11-30: history\n{ago(3)}: history\n'))
+        self.assertFalse((store / 'today-2026-11-30.md').exists())
+        self.assertFalse((store / f'today-{ago(3)}.md').exists())
+        self.assertEqual({r['dest'] for r in self.ledger_rows()}, {'history'})
+
+    def test_failed_day_not_ingested_rerun_retries(self):
+        self.claude('s1', ago(2), ['a'])
+        self.claude('s2', ago(3), ['b'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'good')
+        (run / f'day-{ago(3)}' / 'report.md').write_text('# report\n\nno summary block\n', encoding='utf-8')
+        code, out = self.ingest()
+        self.assertEqual(code, 0)
+        self.assertIn(f'{ago(3)}: skipped (no SUMMARY: block in', out)
+        self.assertEqual([r['id'] for r in self.ledger_rows()], ['s1'])
+        self.assertIsNone(self.history(ago(3)))
+        self.report(run, ago(3), 'retried')
+        self.assertEqual(self.ingest(run), (0, f'{ago(3)}: history\n{ago(2)}: already imported\n'))
+        self.assertEqual([r['id'] for r in self.ledger_rows()], ['s1', 's2'])
+
+    def test_missing_report_skipped(self):
+        self.claude('s1', ago(2), ['a'])
+        run, _ = self.write_run()
+        code, out = self.ingest()
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith(f'{ago(2)}: skipped (no report at '))
+        self.assertEqual(self.ledger_rows(), [])
+
+    def test_member_scope_one_note_per_day(self):
+        self.claude('s1', ago(2), ['a'])
+        run, _ = self.write_run('--scope', 'member:alice')
+        self.assertEqual(json.loads((run / 'manifest.json').read_text(encoding='utf-8'))['scope'], 'member:alice')
+        self.report(run, ago(2), 'member-summary')
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: member:alice\n'))
+        text = M.scope_path(self.root, 'member:alice').read_text(encoding='utf-8')
+        self.assertRegex(text, r'\A### \S+ \| backfill \| n-[0-9a-f]{8}\nmember-summary\n→ source claude:s1\n\n\Z')
+        self.assertEqual(self.ledger_rows()[0]['dest'], 'member:alice')
+
+    def test_write_failure_exit_2_not_in_ledger(self):
+        self.claude('s1', ago(2), ['a'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'x')
+        with mock.patch.object(M, '_try_flock', side_effect=TimeoutError('memory lock timeout')):
+            code, out = self.ingest()
+        self.assertEqual(code, 2)
+        self.assertIn('write failed', out)
+        self.assertEqual(self.ledger_rows(), [])
+
+    def test_no_run_exit_1(self):
+        code, out, err = self.cli('--ingest')
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn('no backfill run', err)
+
+
+class Ledger(RunEnv):
+    def test_rows_schema(self):
+        self.claude('s1', ago(2), ['a', 'b'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'schema-summary')
+        self.ingest()
+        rows = self.ledger_rows()
+        self.assertEqual(len(rows), 1)
+        marker = M.sessions(self.root, ['claude'])[0][0].marker
+        self.assertEqual(rows[0], {'source': 'claude', 'id': 's1', 'marker': marker, 'day': ago(2), 'dest': 'history',
+                                   'sha256': hashlib.sha256(b'schema-summary').hexdigest()})
+        status = json.loads(self.status_json())
+        self.assertIsNotNone(status['last_backfill'])
+
+    def status_json(self):
+        out, cwd = io.StringIO(), os.getcwd()
+        os.chdir(self.root)
+        try:
+            with contextlib.redirect_stdout(out): M.main(['status', '--json'])
+        finally:
+            os.chdir(cwd)
+        return out.getvalue()
+
+    def test_rerun_skips_imported_picks_new(self):
+        self.claude('s1', ago(3), ['old-user', 'old-assistant'])
+        run, _ = self.write_run()
+        self.report(run, ago(3), 'first')
+        self.ingest()
+        _, out, _ = self.cli('--source', 'claude')
+        self.assertIn('nothing new to import', out.splitlines())
+        self.claude('s1', ago(2), ['new-user', 'new-assistant'], append=True)
+        run2, _ = self.write_run()
+        self.assertNotEqual(run2, run)
+        days = json.loads((run2 / 'manifest.json').read_text(encoding='utf-8'))['days']
+        self.assertEqual(list(days), [ago(2)])
+        extract = (run2 / f'day-{ago(2)}' / 'extract.md').read_text(encoding='utf-8')
+        self.assertIn('new-user', extract)
+        self.assertNotIn('old-user', extract)
+
+    def test_ingest_twice_writes_nothing(self):
+        store = self.bridged()
+        self.claude('s1', ago(2), ['a'])
+        self.claude('s2', ago(9), ['b'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'r'); self.report(run, ago(9), 'h')
+        self.assertEqual(self.ingest()[0], 0)
+        snapshot = {p: p.read_bytes() for p in [store / f'today-{ago(2)}.md',
+                                               M.paths(self.root)['repo'] / 'history' / f'{ago(9)}.md',
+                                               M.paths(self.root)['repo'] / 'imported.jsonl']}
+        self.assertEqual(self.ingest(run), (0, f'{ago(9)}: already imported\n{ago(2)}: already imported\n'))
+        self.assertEqual({p: p.read_bytes() for p in snapshot}, snapshot)
+
+
+class Today(RunEnv):
+    def test_today_refused(self):
+        self.claude('s1', TODAY, ['today-marker'])
+        code, out, err = self.cli('--since', '0d')
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn('today goes through the live bridge', err)
+        self.claude('s2', ago(1), ['yesterday-marker'])
+        run, out = self.write_run('--since', '1d')
+        self.assertEqual(list(json.loads((run / 'manifest.json').read_text(encoding='utf-8'))['days']), [ago(1)])
+        self.assertNotIn('today-marker', (run / f'day-{ago(1)}' / 'extract.md').read_text(encoding='utf-8'))
+        self.assertFalse((run / f'day-{TODAY}').exists())

@@ -2,7 +2,7 @@
 
 ## Interface and storage
 
-The note, show, recall, promote and init commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`), the `session-start` hook, the pi/Cursor session-end bridge, the secret scrub and the backfill source adapters are implemented. The backfill command (dry run, `--yes`, `--ingest`) is planned.
+The note, show, recall, promote and init commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`), the `session-start` hook, the pi/Cursor session-end bridge, the secret scrub, the backfill source adapters and the backfill command (dry run, `--yes`, `--via headless`, `--ingest`) are implemented.
 
 **CLI** `sstack-memory <cmd>`. Exit codes: 0 ok · 1 usage/config (argparse `error()` is overridden to exit 1,
 because argparse's default is 2) · 2 an external write failed (lock timeout, rename failed, dispatch failed
@@ -16,7 +16,7 @@ on `--via headless`) · 3 memory off (prints one line naming `[memory] enabled`)
 | `show` | `--scope S` (repeatable; default project+global), `--harness claude\|codex\|cursor\|pi`, `--max-kb N` | first line `## sstack memory`; newest first; last 3 history days; on pi/cursor `--harness` adds remember files; pointer line when truncated |
 | `recall` | `TERMS…`, `--source memory,history,ledger,wiki,lessons,remember`, `--json` | case-insensitive AND of terms per line; every hit `<source>:<path>:<line>: text`; exit 0 even with no hits |
 | `promote` | `ID`, `--page NAME`, `--wiki repo\|global` (default repo), `--create --summary TEXT`, `--yes` | without `--yes`: preview, writes nothing; missing page without `--create`: exit 1, nothing written |
-| `backfill` | `--since Nd\|Nw\|Nm`, `--source t3,claude,codex,cursor,pi`, `--thread ID`, `--scope member:<n>`, `--yes`, `--ingest [RUN]`, `--via headless` | dry run by default (see S15/S16) |
+| `backfill` | `--since Nd\|Nw\|Nm`, `--source t3,claude,codex,cursor,pi`, `--thread ID`, `--scope member:<n>`, `--yes`, `--ingest [RUN]`, `--via headless` | dry run by default (see Backfill command) |
 | `bridge` | (internal; payload JSON on stdin, `--foreground`) | called by `sstack-hook session-end`; documented in the spec only |
 
 **Storage.** `~/.sstack/memory/<repo_key>/{project,crew,member-<name>}.md`, `~/.sstack/memory/global.md`,
@@ -206,9 +206,56 @@ A cwd that no longer exists matches when git still lists it as a worktree or it 
 checkout. `transcript_messages(harness, path)` gives one file's `[(line, role, text, day)]` for the bridge.
 Orca backfill is skipped, unverified.
 
-## Backfill command (planned)
+## Backfill command
 
-Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day summaries and ingests them with an idempotent source and message marker ledger. Older days and completed staging days go to history; today is never backfilled.
+`sstack-memory backfill` reads past sessions through the adapters above, keeps only what the ledger has not
+imported, and groups them by day (a session belongs to its `day`). It never touches today: sessions whose day
+is today or later are left out (today goes through the live bridge and remember's own hooks), and a `--since`
+that covers only today (`--since 0d`) exits 1 with `today goes through the live bridge`.
+
+- `--since Nd|Nw|Nm` (default `[memory] backfill_since`): the first day kept is today − N days (w = 7, m = 30).
+- `--source a,b` (default all five), `--thread ID` (one session id), `--scope member:<name>` (summaries become
+  notes in that member's scope, author `backfill`, one note per day; used by crew `adopt`).
+- Ledger filter: for each `(source, id)` the newest ledger row's marker names the last imported message
+  (`<count>:<sha12>`); only messages after the last message with that sha are new. A marker whose message is
+  gone (the file was rewritten) imports the session whole. A session with nothing new is left out.
+- Destination per day: `member:<name>` when `--scope` is given; else `remember` when the bridge is on, the day
+  is one of the last `backfill_remember_days` past days and the store has no `today-<d>.done.md`; else `history`.
+
+**Dry run** (the default) writes nothing and prints, in order:
+1. `backfill dry run: <since> .. <yesterday> (today excluded: today goes through the live bridge)`
+2. one line per requested source: `<source>: <n> sessions, <n> messages, <n> days`
+3. one `skipped: <path>: <reason>` line per skipped file
+4. `scout model: <harness>/<model> (<route>)`, `scout model: panel <a>, <b>` or `scout model: local`
+5. `estimate: ~<chars/4> input tokens, <days> scout calls (estimate)`
+6. one line per day: `<d>: <sessions> sessions, <messages> messages → <dest>`
+7. `consolidation needs a Claude/Codex session start (claude CLI: found|missing, codex CLI: found|missing)`
+8. `dry run: nothing written; add --yes to write the extracts and briefs` (or `nothing new to import`)
+
+**`--yes`** writes `<root>/.sstack/runs/memory-backfill-<YYYYmmdd-HHMMSS>[-n]/`: per day `day-<d>/extract.md`
+(the new messages as `<role>: <text>` under `## <source> <id>`, scrubbed) and `day-<d>/brief.md`, plus
+`manifest.json`. It then prints one line per day,
+`sstack-dispatch scout --brief <brief> --report <day-<d>/report.md> --title "sstack memory backfill <d>"`, and
+`then: sstack-memory backfill --ingest <run>`. With `--via headless` (needs `--yes`) sstack runs those
+dispatches itself, at most `rules.max_parallel` at a time, from the repo root with the bridge's guard env
+(`SSTACK_MEMORY_BRIDGE`, `SSTACK_REFLECT`, `REMEMBER_NESTED_SUMMARIZER` = 1); each day's dispatch output goes
+to `day-<d>/dispatch.log`. Any failed dispatch → exit 2 (the other days' reports stay).
+
+**`--ingest [RUN]`** (a run dir name or path; default the newest `memory-backfill-*`) handles each manifest
+day in date order:
+- no report, or a report without a `SUMMARY:` block (a panel report uses its first exit-0 member's report)
+  → `<d>: skipped (<reason>)`, ledger unchanged, so a later `--ingest` retries it;
+- a ledger row with the same day, summary sha256 and destination → `<d>: already imported`;
+- `remember`: re-checked first; a bridge that is now off, a day that is now today or later, or a
+  `today-<d>.done.md` that appeared since → `history` instead. Otherwise `staging_append(store, d,
+  "## 12:00 | <branch>\n<summary>\n→ source <source>:<id>…")` under `staging.lock`;
+- `history`: `<summary>\n→ source <source>:<id>…` plus a blank line appended to `history/<d>.md` with
+  `_atomic_write` under the memory lock;
+- `member:<name>`: one note with the same text, author `backfill`;
+- each written day appends one ledger row per source session. A write failure (lock timeout, rename) →
+  that day is reported, the rest go on, exit 2.
+
+The summary is the `SUMMARY:` text with header-like lines dropped and scrubbed again (`report_summary`).
 
 ## Failure mode test mapping
 
@@ -237,9 +284,15 @@ Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day
 | promote target missing / declined | Promote::{test_missing_page_refused, test_preview_without_yes_writes_nothing} |
 
 
-## Backfill manifest and ledger (planned)
+## Backfill manifest and ledger
 
-A manifest contains `days`, mapping dates to `report`, `sources` (source, id, marker), and `dest`, plus `scope`. Each successful import records source, id, marker, day, sha256(summary), and dest in the JSONL ledger. Missing reports and reports without a `SUMMARY:` block are skipped without ledger updates. A rerun skips an already imported day, hash and destination. A completed remember staging day goes to history.
+`manifest.json`: `{"days": {"<d>": {"report": "day-<d>/report.md", "sources": [{"source", "id", "marker"}],
+"dest": "remember|history|member:<name>"}}, "scope": "member:<name>" | null, "since": "<d>"}`; a relative
+`report` is relative to the run dir.
+
+`imported.jsonl` (one JSON object per line, appended under the memory lock): `{"source", "id", "marker",
+"day", "sha256", "dest"}`, where `sha256` is the hex digest of the summary and `dest` is where it actually
+went. `status` reports `last_backfill` as the ledger's modification time.
 
 ## Implemented notes and recall details
 

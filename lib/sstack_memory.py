@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1047,6 +1048,314 @@ def bridge_run(n):
     return 0
 
 
+# ---- backfill (R10, R12, R13, A3): past sessions → per-day scout summaries → remember or history ----
+
+SINCE = re.compile(r'(\d+)([dwm])')
+SINCE_DAYS = {'d': 1, 'w': 7, 'm': 30}
+TODAY_REFUSED = 'today goes through the live bridge'
+DISPATCH = Path(__file__).resolve().parent.parent / 'bin' / 'sstack-dispatch'
+BACKFILL_BRIEF = """# sstack memory backfill {day}
+
+Summarize the coding sessions of {day} for this project's session memory. Their messages, with
+secrets already redacted, are in {extract}, one `## <source> <id>` section per session.
+
+Write 3-8 plain sentences: what was worked on, the decisions made and why, and what was left in
+progress, naming files where they matter. Never repeat a secret or a `[REDACTED:…]` marker, and
+start no line with `#`. Put the summary after a line that starts with `SUMMARY:` (it may start on
+that line). Change nothing in the repo.
+"""
+
+
+def since_day(spec, today):
+    """The first day `--since Nd|Nw|Nm` keeps, counted back from `today` (an ISO date)."""
+    m = SINCE.fullmatch(spec or '')
+    if not m: raise config.ConfigError(f'invalid --since {spec!r} (Nd, Nw or Nm)')
+    days = int(m.group(1)) * SINCE_DAYS[m.group(2)]
+    return (datetime.fromisoformat(today).date() - timedelta(days=days)).isoformat()
+
+
+def ledger(root):
+    """The import ledger's rows, oldest first; bad lines are skipped."""
+    rows = []
+    try:
+        with (paths(root)['repo'] / 'imported.jsonl').open(encoding='utf-8') as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict): rows.append(row)
+    except OSError:
+        pass
+    return rows
+
+
+def _sha12(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]
+
+
+def new_messages(messages, marker):
+    """The messages after the one a ledger marker names (all of them when it is gone or absent)."""
+    sha = (marker or '').partition(':')[2]
+    if sha:
+        for i in range(len(messages) - 1, -1, -1):
+            if _sha12(messages[i][1]) == sha: return messages[i + 1:]
+    return list(messages)
+
+
+def scout_model(root):
+    """The scout route as the dry run prints it: `<harness>/<model> (<route>)`, `panel …` or `local`."""
+    import sstack_route
+    try:
+        cfg = config.load(root)
+        member, route, _ = sstack_route.pick(cfg, 'scout', None, [])
+        if route == 'panel':
+            members = config.resolve(cfg, 'scout') or []
+            return 'panel ' + ', '.join(f"{m['harness']}/{m['model']}" for m in members) if members else 'local'
+    except config.ConfigError as e:
+        return f'unresolved ({e})'
+    return f"{member['harness']}/{member['model']} ({route})" if member else 'local'
+
+
+def _destination(day, today, keep_days, bridge, scope):
+    """(dest, why) for one day: the member scope, remember staging, or sstack's history. keep_days None:
+    no age limit (the ingest-time re-check)."""
+    if scope: return scope, ''
+    if not bridge['on']: return 'history', f"bridge off: {bridge['reason']}"
+    if day >= today: return 'history', 'today or later'
+    if keep_days is not None and day < (datetime.fromisoformat(today).date() - timedelta(days=keep_days)).isoformat():
+        return 'history', f'older than {keep_days} days'
+    if (Path(bridge['store']) / f'today-{day}.done.md').exists():
+        return 'history', f'today-{day}.done.md exists'
+    return 'remember', ''
+
+
+def backfill_plan(root, sources=SOURCES, since=None, thread=None, scope=None):
+    """What a backfill would import: {today, since, days {d: {sessions [(Session, new)], dest, why}},
+    stats {source: [sessions, messages, days]}, skipped, today_sessions}. Reads, never writes."""
+    settings = config.memory(config.load(root))
+    today = remember_today()
+    first = since_day(since or settings['backfill_since'], today)
+    if first >= today: raise config.ConfigError(f'--since {since} covers only today: {TODAY_REFUSED}')
+    if scope is not None:
+        if not scope.startswith('member:'): raise config.ConfigError('--scope must be member:<name>')
+        scope_path(root, scope)  # validates the name
+    found, skipped = sessions(root, sources, first, thread)
+    last = {}
+    for row in ledger(root):
+        if isinstance(row.get('source'), str) and isinstance(row.get('id'), str):
+            last[(row['source'], row['id'])] = row.get('marker')
+    bridge = bridge_state(root)
+    days, stats, today_sessions = {}, {s: [0, 0, set()] for s in sources}, 0
+    for session in found:
+        if session.day >= today:
+            today_sessions += 1
+            continue
+        new = new_messages(session.messages, last.get((session.source, session.id)))
+        if not new: continue
+        day = days.setdefault(session.day, {'sessions': []})
+        day['sessions'].append((session, new))
+        stat = stats.setdefault(session.source, [0, 0, set()])
+        stat[0] += 1; stat[1] += len(new); stat[2].add(session.day)
+    for d, day in days.items():
+        day['dest'], day['why'] = _destination(d, today, settings['backfill_remember_days'], bridge, scope)
+    return {'today': today, 'since': first, 'days': dict(sorted(days.items())), 'skipped': skipped,
+            'stats': {s: (n, m, len(ds)) for s, (n, m, ds) in stats.items()}, 'today_sessions': today_sessions,
+            'scope': scope}
+
+
+def extract_text(day_sessions):
+    """One day's scrubbed extract: a `## <source> <id>` section of `<role>: <text>` per session."""
+    parts = []
+    for session, new in day_sessions:
+        body = '\n\n'.join(f'{role}: {text}' for role, text in new)
+        parts.append(f'## {session.source} {session.id}\n\n{body}\n')
+    return scrub('\n'.join(parts))[0]
+
+
+def backfill_dry_run(plan, root):
+    lines = [f"backfill dry run: {plan['since']} .. {(datetime.fromisoformat(plan['today']).date() - timedelta(days=1)).isoformat()}"
+             f" (today excluded: {TODAY_REFUSED})"]
+    lines += [f'{s}: {n} sessions, {m} messages, {d} days' for s, (n, m, d) in plan['stats'].items()]
+    lines += [f'skipped: {path}: {why}' for path, why in plan['skipped']]
+    chars = sum(len(extract_text(day['sessions'])) for day in plan['days'].values())
+    lines.append(f'scout model: {scout_model(root)}')
+    lines.append(f"estimate: ~{chars // 4} input tokens, {len(plan['days'])} scout calls (estimate)")
+    for d, day in plan['days'].items():
+        why = f" ({day['why']})" if day['why'] else ''
+        lines.append(f"{d}: {len(day['sessions'])} sessions, {sum(len(n) for _, n in day['sessions'])} messages"
+                     f" → {day['dest']}{why}")
+    found = ', '.join(f"{cli} CLI: {'found' if shutil.which(cli) else 'missing'}" for cli in ('claude', 'codex'))
+    lines.append(f'consolidation needs a Claude/Codex session start ({found})')
+    return lines
+
+
+def _backfill_dir(root):
+    base = root / '.sstack' / 'runs'
+    base.mkdir(parents=True, exist_ok=True)
+    stem, n = 'memory-backfill-' + time.strftime('%Y%m%d-%H%M%S'), 1
+    while True:
+        path = base / (stem if n == 1 else f'{stem}-{n}')
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            n += 1
+
+
+def backfill_write(plan, root):
+    """--yes: the run dir with each day's extract and brief plus manifest.json; returns (run, [(day, argv)])."""
+    run = _backfill_dir(root)
+    manifest, calls = {'days': {}, 'scope': plan['scope'], 'since': plan['since']}, []
+    for d, day in plan['days'].items():
+        folder = run / f'day-{d}'
+        folder.mkdir()
+        extract, brief, report = folder / 'extract.md', folder / 'brief.md', folder / 'report.md'
+        extract.write_text(extract_text(day['sessions']), encoding='utf-8')
+        brief.write_text(BACKFILL_BRIEF.format(day=d, extract=extract), encoding='utf-8')
+        manifest['days'][d] = {'report': f'day-{d}/report.md', 'dest': day['dest'],
+                               'sources': [{'source': s.source, 'id': s.id, 'marker': s.marker} for s, _ in day['sessions']]}
+        calls.append((d, ['scout', '--brief', str(brief), '--report', str(report), '--title', f'sstack memory backfill {d}']))
+    (run / 'manifest.json').write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+    return run, calls
+
+
+def _run_dispatch(root, argv, log):
+    """One headless scout dispatch as a child process (test seam); its output goes to `log`."""
+    env = {**os.environ, **BRIDGE_GUARD}
+    with open(log, 'w', encoding='utf-8') as out:
+        try:
+            return subprocess.run([sys.executable, str(DISPATCH), *argv], cwd=root, env=env, stdout=out,
+                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
+        except OSError as e:
+            out.write(f'{e}\n')
+            return 2
+
+
+def backfill_dispatch(root, run, calls):
+    """--via headless: run every day's scout, at most rules.max_parallel at once. [(day, exit code)]."""
+    from concurrent.futures import ThreadPoolExecutor
+    import sstack_dispatch
+    workers = max(1, sstack_dispatch.max_parallel(config.load(root)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [(d, pool.submit(_run_dispatch, root, argv + ['--via', 'headless'], run / f'day-{d}' / 'dispatch.log'))
+                   for d, argv in calls]
+        return [(d, f.result()) for d, f in futures]
+
+
+def latest_run(root, name=None):
+    base = root / '.sstack' / 'runs'
+    if name:
+        path = Path(name)
+        path = path if path.is_absolute() or path.is_dir() else base / name
+        if not (path / 'manifest.json').is_file(): raise config.ConfigError(f'no backfill manifest in {path}')
+        return path
+    runs = sorted(p for p in base.glob('memory-backfill-*') if (p / 'manifest.json').is_file())
+    if not runs: raise config.ConfigError('no backfill run to ingest; run backfill --yes first')
+    return runs[-1]
+
+
+def last_backfill(root):
+    """When the ledger last changed (ISO, local), or None."""
+    try:
+        stamp = (paths(root)['repo'] / 'imported.jsonl').stat().st_mtime if root else None
+    except OSError:
+        return None
+    return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec='seconds') if stamp else None
+
+
+def _append_ledger(root, rows):
+    with locked(root):
+        path = paths(root)['repo'] / 'imported.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8', newline='') as f:
+            for row in rows: f.write(json.dumps(row, sort_keys=True) + '\n')
+
+
+def _write_history(root, day, text):
+    with locked(root):
+        path = paths(root)['repo'] / 'history' / f'{day}.md'
+        old = path.read_text(encoding='utf-8') if path.exists() else ''
+        sep = '' if not old or old.endswith('\n\n') else ('\n' if old.endswith('\n') else '\n\n')
+        _atomic_write(path, old + sep + text + '\n\n')
+
+
+def ingest(root, run):
+    """--ingest: each manifest day's summary into its destination, then the ledger. ([lines], exit code)."""
+    manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
+    days = manifest.get('days') if isinstance(manifest, dict) else None
+    if not isinstance(days, dict): raise ValueError(f'{run / "manifest.json"}: no days')
+    done = {(r.get('day'), r.get('sha256'), r.get('dest')) for r in ledger(root)}
+    today, bridge, branch = remember_today(), bridge_state(root), _branch(root)
+    lines, code = [], 0
+    for d in sorted(days):
+        entry = days[d]
+        try:
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', d) or not isinstance(entry, dict): raise ValueError('bad manifest entry')
+            report = Path(entry['report'])
+            report = report if report.is_absolute() else run / report
+            if not report.is_file():
+                lines.append(f'{d}: skipped (no report at {report})'); continue
+            summary = report_summary(report)
+            if summary is None:
+                lines.append(f'{d}: skipped (no SUMMARY: block in {report})'); continue
+            sources = [s for s in entry.get('sources', []) if isinstance(s, dict)]
+            dest = entry.get('dest') or 'history'
+            if dest == 'remember':
+                dest = _destination(d, today, None, bridge, None)[0]  # re-check: done day, bridge, today
+            digest = hashlib.sha256(summary.encode('utf-8')).hexdigest()
+            if (d, digest, dest) in done:
+                lines.append(f'{d}: already imported'); continue
+            pointers = '\n'.join(f"→ source {s.get('source')}:{s.get('id')}" for s in sources)
+            text = summary + ('\n' + pointers if pointers else '')
+            if dest == 'remember':
+                staging_append(bridge['store'], d, f'## 12:00 | {branch}\n{text}')
+            elif dest.startswith('member:'):
+                note(root, text, dest, author='backfill')
+            elif dest == 'history':
+                _write_history(root, d, text)
+            else:
+                raise ValueError(f'unknown destination {dest!r}')
+            _append_ledger(root, [{'source': s.get('source'), 'id': s.get('id'), 'marker': s.get('marker'),
+                                   'day': d, 'sha256': digest, 'dest': dest} for s in sources])
+            done.add((d, digest, dest))
+            lines.append(f'{d}: {dest}')
+        except OSError as e:
+            lines.append(f'{d}: write failed ({e}); not in the ledger'); code = 2
+        except (ValueError, KeyError, TypeError, config.ConfigError) as e:
+            lines.append(f'{d}: skipped ({e})')
+    return lines, code
+
+
+def backfill(root, a):
+    """The `backfill` command. Returns the exit code."""
+    if a.ingest is not None:
+        lines, code = ingest(root, latest_run(root, a.ingest or None))
+        print('\n'.join(lines) if lines else 'nothing to ingest')
+        return code
+    if a.via and not a.yes: raise config.ConfigError('--via headless needs --yes')
+    sources = a.source.split(',') if a.source else list(SOURCES)
+    if not sources or set(sources) - set(SOURCES): raise config.ConfigError(f'invalid --source (choose from {",".join(SOURCES)})')
+    plan = backfill_plan(root, sources, a.since, a.thread, a.scope)
+    lines = backfill_dry_run(plan, root)
+    if not plan['days']:
+        print('\n'.join(lines + ['nothing new to import'])); return 0
+    if not a.yes:
+        print('\n'.join(lines + ['dry run: nothing written; add --yes to write the extracts and briefs'])); return 0
+    run, calls = backfill_write(plan, root)
+    lines.append(f'wrote {run}')
+    if not a.via:
+        lines += ['sstack-dispatch ' + ' '.join(shlex.quote(x) for x in argv[:-1]) + f' "{argv[-1]}"' for _, argv in calls]
+        lines.append(f'then: sstack-memory backfill --ingest {run.name}')
+        print('\n'.join(lines)); return 0
+    print('\n'.join(lines), flush=True)
+    results = backfill_dispatch(root, run, calls)
+    failed = [d for d, c in results if c != 0]
+    for d, c in results: print(f'{d}: dispatch exit {c}' + ('' if c == 0 else f' (see {run / f"day-{d}" / "dispatch.log"})'))
+    print(f'then: sstack-memory backfill --ingest {run.name}')
+    return 2 if failed else 0
+
+
 # ---- init (R17, A1) and the doctor check (R16) ---------------------------------------------------
 
 HOOK = Path(__file__).resolve().parent.parent / 'bin' / 'sstack-hook'
@@ -1173,6 +1482,8 @@ def _parser():
     i = sub.add_parser('init'); g = i.add_mutually_exclusive_group()
     for flag in ('local', 'repo', 'home'): g.add_argument('--' + flag, dest='layer', action='store_const', const=flag)
     b = sub.add_parser('bridge'); b.add_argument('--foreground', action='store_true')
+    f = sub.add_parser('backfill'); f.add_argument('--since'); f.add_argument('--source'); f.add_argument('--thread'); f.add_argument('--scope')
+    f.add_argument('--yes', action='store_true'); f.add_argument('--ingest', nargs='?', const=''); f.add_argument('--via', choices=('headless',))
     p = sub.add_parser('promote'); p.add_argument('id'); p.add_argument('--page', required=True); p.add_argument('--wiki', choices=('repo', 'global'), default='repo'); p.add_argument('--create', action='store_true'); p.add_argument('--summary'); p.add_argument('--yes', action='store_true')
     return parser
 
@@ -1203,7 +1514,7 @@ def main(argv=None):
             global_path = base['base'] / 'global.md'
             if global_path.exists(): scopes['global'] = global_path.stat().st_size
             bridge = bridge_state(root)
-            data = dict(enabled=True, layer=enabled_layer(root), store=str(bridge['store']) if bridge['store'] else None, bridge={'on': bridge['on'], 'version': bridge['version'], 'reason': bridge['reason']}, scopes=scopes, last_backfill=None)
+            data = dict(enabled=True, layer=enabled_layer(root), store=str(bridge['store']) if bridge['store'] else None, bridge={'on': bridge['on'], 'version': bridge['version'], 'reason': bridge['reason']}, scopes=scopes, last_backfill=last_backfill(root))
             print(json.dumps(data) if a.json else '\n'.join(f'{k}: {v}' for k, v in data.items()))
         elif a.cmd == 'note':
             print(note(root, sys.stdin.read() if a.text == '-' else a.text, a.scope, a.replace, a.author, settings['memory_max_kb']))
@@ -1217,6 +1528,7 @@ def main(argv=None):
             else:
                 for hit in hits: print(f"{hit['source']}:{hit['path']}:{hit['line']}: {hit['text']}")
         elif a.cmd == 'promote': promote(root, a.id, a.page, a.wiki, a.create, a.summary, a.yes)
+        elif a.cmd == 'backfill': return backfill(root, a)
         return 0
     except (config.ConfigError, ValueError, tomllib.TOMLDecodeError) as e:
         print(f'sstack-memory: {e}', file=sys.stderr); return 1
