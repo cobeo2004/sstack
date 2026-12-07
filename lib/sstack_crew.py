@@ -447,9 +447,7 @@ def _hire(root, state, cfg, options, adapter, args):
     error = ''
     try:
         if ade.crew_kind(adapter) == 'cli':
-            cmd = ade.crew_argv(adapter, 'hire', {**member, 'title': args.name}, os.environ)
-            # No shell is used; Windows batch arguments are checked below.
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+            cmd = ade.crew_argv(adapter, 'hire', {**member, 'title': args.name})
             r = subprocess.run(_crew_command(cmd), input=brief, text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=LAUNCH_TIMEOUT)
         else:
             hook_state = state / 'hook'; hook_state.mkdir(parents=True, exist_ok=True)
@@ -504,10 +502,8 @@ def _crew_command(argv):
 def _deliver(state, options, adapter, message, target):
     import sstack_ade as ade
     if ade.crew_kind(adapter) == 'cli':
-        argv = ade.crew_argv(adapter, 'send', {'id': target['id']}, os.environ)
+        argv = ade.crew_argv(adapter, 'send', {'id': target['id']})
         try:
-            # No shell is used; Windows batch arguments are checked above.
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
             r = subprocess.run(_crew_command(argv), input=message['text'], text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=60)
             error = r.stderr.strip() or r.stdout.strip()
             ok = r.returncode == 0
@@ -604,9 +600,7 @@ def _roster(state, options, adapter, as_json):
                 continue
             try:
                 if ade.crew_kind(adapter) == 'cli':
-                    cmd = ade.crew_argv(adapter, 'show', {'id': member['id']}, os.environ)
-                    # No shell is used; Windows batch arguments are checked above.
-                    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+                    cmd = ade.crew_argv(adapter, 'show', {'id': member['id']})
                     r = subprocess.run(_crew_command(cmd), text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=30)
                     marker = ade.crew_spec(adapter).get('show', {}).get('lost', '')
                     lost = bool(r.returncode and marker and marker in (r.stderr + r.stdout))

@@ -319,7 +319,8 @@ def crew_kind(a):
     return kind if kind in ("cli", "hook") else "none"
 
 
-def crew_argv(a, action, values, env):
+def crew_argv(a, action, values, env=None):
+    env = os.environ if env is None else env
     table = a.get("toml", {})
     cmd = crew_spec(a).get(action, {}).get("cmd")
     if not isinstance(cmd, list):
