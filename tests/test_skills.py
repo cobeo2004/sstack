@@ -13,7 +13,7 @@ ADE_ONLY = re.compile(r"delegate_task|preview_\w*|device_\w*|\bt3\s+thread\b|"
 ADE_BYPASSES = ["the `preview_*` tools", "`device_*` tools", "t3 thread start --wait",
                 "orca goto --url", "Conductor workspace create", "mcp__t3-code__delegate_task",
                 "t3  thread start", "orca\tgoto", "Conductor  workspace create"]
-SKILLS_SET = {"sstack", "setup", "work", "grill", "swarm", "review", "unslop", "babysit", "how", "why",
+SKILLS_SET = {"crew", "sstack", "setup", "work", "grill", "swarm", "review", "unslop", "babysit", "how", "why",
           "diagram", "code-graph", "reflect", "practices", "overnight", "wiki"}
 
 
@@ -153,3 +153,9 @@ class WorkflowSkillText(unittest.TestCase):
         self.assertRegex(lenses, r"1[–-]10")
         for anchor in ("10", "7", "5", "4"):
             self.assertIn(anchor, lenses)
+
+class CrewSkillText(unittest.TestCase):
+    def test_r20_crew_routes_and_setup(self):
+        self.assertIn('`crew`', (SKILLS / 'sstack' / 'SKILL.md').read_text())
+        self.assertIn('sstack-crew init', (SKILLS / 'setup' / 'SKILL.md').read_text())
+        self.assertTrue((SKILLS / 'crew' / 'SKILL.md').is_file())

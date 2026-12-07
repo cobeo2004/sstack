@@ -1,0 +1,7 @@
+---
+harness: codex
+# model: gpt-6.1-sol
+# skill: none
+can_hire: false
+---
+Describe this member's responsibilities here.

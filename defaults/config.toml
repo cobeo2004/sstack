@@ -36,3 +36,11 @@ stop_at = ""                     # "" or local HH:MM; no new run starts after it
 # [unattended]
 # enabled = false                # true = SSTACK_UNATTENDED=1
 # plan_gate = "inbox"            # auto | inbox; SSTACK_PLAN_GATE overrides it for one process
+
+# [crew]
+# enabled = false
+# start = "manual"               # manual | auto
+# max_depth = 3
+# max_live = 8
+# max_pair_messages = 30
+# log_max_mb = 10

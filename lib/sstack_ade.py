@@ -302,6 +302,46 @@ def cli_argv(a: dict | None, member: dict, title: str, env: Mapping[str, str]) -
     return fill(cli["cmd"], values)
 
 
+
+def crew_spec(a):
+    if not a:
+        return {}
+    if "crew" in a:
+        return a["crew"]
+    from sstack_config import _read
+    path = a.get("crew_path")
+    return _read(path) if path else {}
+
+
+def crew_kind(a):
+    spec = crew_spec(a)
+    kind = spec.get("kind", "none") if isinstance(spec, dict) else "none"
+    return kind if kind in ("cli", "hook") else "none"
+
+
+def crew_argv(a, action, values, env):
+    table = a.get("toml", {})
+    cmd = crew_spec(a).get(action, {}).get("cmd")
+    if not isinstance(cmd, list):
+        raise ConfigError(f"ADE {a.get('name')}: no crew {action} command")
+    path = re.sub(r"\$(\w+)", lambda m: env.get(m.group(1), ""), table.get("cli", {}).get("path", ""))
+    member = {"harness": values.get("harness", ""), "model": values.get("model"), "effort": None}
+    provider, model, _, _ = ids(a, member)
+    if action == 'hire' and not model:
+        provider = None
+    return fill(cmd, {**values, "cli": path or str(Path.home() / ".t3" / "bin" / "t3"),
+                      "provider": provider, "model": model})
+
+
+def crew_hook(a, cap, stdin, state, env, timeout):
+    return _hook(a.get("hook_path"), cap, stdin, state, env, timeout)
+
+
+def crew_stop_call(a, name, id):
+    action = crew_spec(a)["stop"]
+    return {"member": name, "tool": action["name"], "load_hint": action.get("load_hint"),
+            "args": fill(action.get("args", {}), {"id": id})}
+
 def delegate(a: dict, stdin: dict, state: Path, env: Mapping[str, str], deadline: float) -> tuple[dict | None, str | None]:
     """`hook delegate` → (action dict, None), or (None, note) when the member must run headless.
     HookTimeout when the deadline passes first."""

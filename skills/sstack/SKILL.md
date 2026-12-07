@@ -37,6 +37,7 @@ this file's resolved path (skills are symlinked; resolve the link, e.g.
 
 | Request | Go to |
 |---|---|
+| `/crew`, captain mode, or `sstack-crew status` exits 0 with `you:` not `none` | `crew` |
 | Make a repo agent-ready, new or existing ("set up", "onboard this repo") | `setup` |
 | Fuzzy idea, "brainstorm", "help me think this through" | `grill` (fuzzy opening), then `work` |
 | Stress-test a plan or design, "grill me" | `grill` |
@@ -184,8 +185,7 @@ changed a decision.
 Skills use generic verbs: "ask the user", "plan gate", "todo list", "spawn a
 native subagent", "end-of-session hook". On a given harness, read
 `harness-notes/<harness>.md` for the concrete tool:
-[claude](harness-notes/claude.md), [codex](harness-notes/codex.md),
-[cursor](harness-notes/cursor.md), [pi](harness-notes/pi.md).
+[claude](harness-notes/claude.md), [codex](harness-notes/codex.md), [cursor](harness-notes/cursor.md), [pi](harness-notes/pi.md).
 Browser, device and capture come from the active ADE's note; the harness note is
 the fallback. Other harnesses: use their nearest equivalent and say which.
 

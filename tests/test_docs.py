@@ -15,12 +15,12 @@ FENCE = re.compile(r"^```(\w*)\n(.*?)^```", re.S | re.M)
 SETUP = re.compile(r"^## (Install|Before you start)\n", re.M)
 ADE_ENV = ("T3CODE_THREAD_ID", "ORCA_AGENT_SESSION_ID", "CONDUCTOR_SESSION_ID", "SSTACK_ADE", "CLAUDECODE")
 # Flags in prose and tables belong to the page's main command.
-PAGE_CMD = {"getting-started.md": "sstack-install", "configuration.md": "sstack-config",
+PAGE_CMD = {"crew.md": "sstack-crew", "getting-started.md": "sstack-install", "configuration.md": "sstack-config",
             "gate.md": "sstack-gate", "ades.md": "sstack-dispatch",
             "writing-an-ade.md": "sstack-dispatch", "dispatch.md": "sstack-dispatch",
             "doctor.md": "sstack-doctor", "dashboard.md": "sstack-ui", "contributing.md": None,
             "workflow.md": "sstack-workflow", "overnight.md": "sstack-gate", "wiki.md": "sstack-wiki"}
-SPEC_OF = {"sstack-dispatch": "dispatch.md", "sstack-doctor": "doctor.md", "sstack-config": "config.md",
+SPEC_OF = {"sstack-crew": "crew.md", "sstack-dispatch": "dispatch.md", "sstack-doctor": "doctor.md", "sstack-config": "config.md",
            "sstack-gate": "gate.md", "sstack-ui": "ui.md"}
 # Subcommands handled before argparse, so not in the usage line; None = takes no flags.
 SUBS = {"sstack-dispatch": {"record": "record", "routes": None, "ade": None}}
@@ -315,6 +315,13 @@ class DocsRun(unittest.TestCase):
         self.assertEqual(expect_errors(["PASS x: …", "b"], out), [])
         self.assertTrue(expect_errors(["PASS y: 1"], out), "wrong expected line")
         self.assertTrue(expect_errors(["b", "a"], out), "out of order")
+
+
+class CrewDocumentation(unittest.TestCase):
+    def test_r15_crew_guide_and_contract_linked(self):
+        self.assertIn('docs/guide/crew.md', README.read_text(encoding='utf-8'))
+        self.assertTrue((REPO / 'docs/spec/crew.md').is_file())
+        self.assertIn('self-asserted', (GUIDE / 'crew.md').read_text(encoding='utf-8'))
 
 
 if __name__ == "__main__":

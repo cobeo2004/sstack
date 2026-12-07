@@ -170,6 +170,8 @@ def load(root: Path | None, _ls: list | None = None) -> dict:
     for name, data in _layer_datas(root, _ls):
         if name == "repo" and isinstance(data.get("decider"), dict):  # the API key goes to this url
             data["decider"].pop("url", None)
+        if name == "repo" and "crew" in data and root is not None and not trusted(root):
+            data.pop("crew")
         cfg = merge(cfg, data)
     if "harness" in cfg:
         cfg["harness"] = {k: v for k, v in cfg["harness"].items() if v.get("enabled") is not False}
@@ -196,6 +198,32 @@ def unattended(cfg: dict, env=None) -> dict:
         raise ConfigError(f"[unattended] enabled {enabled!r} is not true or false")
     return {"enabled": enabled or env.get("SSTACK_UNATTENDED") == "1", "plan_gate": gate}
 
+
+
+CREW_STARTS = ("manual", "auto")
+
+
+def crew(cfg: dict, env=None) -> dict:
+    """Resolve opt-in crew settings and validate their values."""
+    env = os.environ if env is None else env
+    table = cfg.get("crew", {})
+    if not isinstance(table, dict):
+        raise ConfigError(f"[crew] {table!r} is not a table")
+    values = {"enabled": False, "start": "manual", "max_depth": 3,
+              "max_live": 8, "max_pair_messages": 30, "log_max_mb": 10}
+    values.update({key: table[key] for key in values if key in table})
+    if type(values["enabled"]) is not bool:
+        raise ConfigError("[crew] enabled must be true or false")
+    if values["start"] not in CREW_STARTS:
+        raise ConfigError("[crew] start must be one of: manual, auto")
+    for key in ("max_depth", "max_live", "max_pair_messages", "log_max_mb"):
+        if type(values[key]) is not int or values[key] < 1:
+            raise ConfigError(f"[crew] {key} must be a positive integer")
+    if "SSTACK_CREW" in env:
+        if env["SSTACK_CREW"] not in ("0", "1"):
+            raise ConfigError("SSTACK_CREW must be 0 or 1")
+        values["enabled"] = env["SSTACK_CREW"] == "1"
+    return values
 
 def source(root: Path | None, kind: str, name: str | None, _ls: list | None = None) -> tuple[str, Path] | None:
     """(layer, path) of the file that wins for one thing: kind = config | project | harnesses |
@@ -229,6 +257,18 @@ def source(root: Path | None, kind: str, name: str | None, _ls: list | None = No
     return found
 
 
+
+def crew_source(root: Path | None, name: str, suffix: str, _ls: list | None = None):
+    """Resolve an ADE's crew file, with the template as fallback."""
+    if not name or Path(name).name != name or suffix not in ("toml", "md"):
+        return None
+    found = None
+    for layer, d in [("template", TEMPLATE), *(_ls or layers(root))]:
+        path = d / "ades" / "crew" / f"{name}.{suffix}"
+        if path.is_file():
+            found = (layer, path)
+    return found
+
 def ades(root: Path | None, _ls: list | None = None) -> list[dict]:
     """Adapters in detection order: layers nearest first (local, repo, home); within a layer the
     user's own ADEs alphabetically, then the template's built-ins alphabetically; a nearer file
@@ -246,7 +286,11 @@ def ades(root: Path | None, _ls: list | None = None) -> list[dict]:
             if toml.get("enabled") is False:
                 continue
             hook, note = (source(root, "ades", f"{p.stem}.{x}", ls) for x in ("hook", "md"))
+            crew_toml = crew_source(root, p.stem, "toml", ls)
+            crew_note = crew_source(root, p.stem, "md", ls)
             out.append({"name": p.stem, "layer": layer, "toml": toml,
+                        "crew_path": crew_toml[1] if crew_toml else None,
+                        "crew_note_path": crew_note[1] if crew_note else None,
                         "hook_path": hook[1] if hook else None, "note_path": note[1] if note else None,
                         "auto": toml.get("auto", True)})
     return out
