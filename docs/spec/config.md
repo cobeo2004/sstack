@@ -124,6 +124,10 @@ value, or a non-bool `enabled`, is a `ConfigError` naming the allowed values (`a
 `sstack-doctor`'s `unattended` check FAILs it. The defaults live in code and the template lists the
 keys commented out, so `load()` output and `sstack-config sync` are unchanged until a layer sets them.
 
+## `[crew]`
+
+`crew(cfg, env)` resolves `enabled` (default false), `start` (manual or auto, default manual), `max_depth` (3), `max_live` (8), `max_pair_messages` (30), and `log_max_mb` (10). Caps are positive integers. `SSTACK_CREW=1` or `0` overrides enabled; other values fail. The entire repo-layer `[crew]` table is ignored unless the repo is trusted; home, local and environment values always count. See [crew.md](crew.md).
+
 ## Tiers, catalogues and `[decider]`
 
 `tiers/<tier>.toml` is either one member (`harness`, `model`, `effort`, optional `when`) or a

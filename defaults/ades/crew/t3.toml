@@ -1,0 +1,13 @@
+kind = "cli"
+[hire]
+cmd = ["{cli}", "thread", "start", "--json", "--provider", "{provider}", "--model", "{model}", "--title", "{title}", ".", "-"]
+[send]
+cmd = ["{cli}", "thread", "send", "{id}", "-"]
+[show]
+cmd = ["{cli}", "thread", "show", "{id}", "--json"]
+lost = "no longer available"
+[stop]
+kind = "tool"
+name = "t3_thread_interrupt"
+load_hint = "ToolSearch select:mcp__t3-code__t3_thread_interrupt"
+args = { threadId = "{id}" }

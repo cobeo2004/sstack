@@ -20,3 +20,4 @@ updated: 7e1246d
   so the tests passed while every live dispatch fell back. Check the fake against `--help`.
 - Tests run inside an Orca session inherit `ORCA_AGENT_SESSION_ID`; two `test_ui` ADE tests then
   detect orca. Run the suite with `env -u ORCA_AGENT_SESSION_ID`.
+- Crew mode's Orca paths (Captain inbox, `check --peek`, Windows message files): see [crew-mode](crew-mode.md).

@@ -12,8 +12,26 @@ cap, d = sys.argv[1], json.loads(sys.stdin.read() or "{}")
 state = Path(os.environ.get("SSTACK_HOOK_STATE", "."))
 # `--environment local`: this machine's Orca, whatever ORCA_ENVIRONMENT or a pairing code selects
 # shutil.which: Windows' CreateProcess skips PATHEXT, so a bare "orca" misses orca.cmd
-orca = lambda cmd, *a, **kw: subprocess.run([shutil.which("orca") or "orca", "orchestration", cmd, "--environment", "local", *a],
-                                            capture_output=True, text=True, **kw)
+UNSAFE = '"&|<>^%!\r\n'  # cmd.exe re-parses a .cmd's argv; these escape Python's quoting
+
+
+def via_cmd() -> bool:
+    executable = shutil.which("orca") or "orca"
+    return sys.platform == 'win32' and executable.lower().endswith(('.cmd', '.bat'))
+
+
+def safe_title(text: str) -> str:
+    return "".join(" " if c in UNSAFE else c for c in text) if via_cmd() else text
+
+
+def orca(cmd, *args, **kw):
+    executable = shutil.which("orca") or "orca"
+    if via_cmd():
+        if any(any(c in value for c in UNSAFE) for value in args):
+            sys.stderr.write('Unsafe text for Windows Orca command; use a brief file with a safe path.\n')
+            sys.exit(2)
+    return subprocess.run([executable, "orchestration", cmd, "--environment", "local", *args],
+                          capture_output=True, text=True, **kw)
 
 
 def result(r) -> dict:
@@ -34,7 +52,7 @@ if cap == "delegate":
     task = (f"Read the brief at {d['brief']} and do exactly what it says. Write your report to {d['report']}. "
             "If you cannot write files, return the full report as your final message.")  # = sstack_ade.TASK
     # `--opt=value`: a user title starting with "-" stays a value, never a flag
-    r = orca("worker-start", "--spec", task, f"--task-title={d['title']}", "--worktree", "current",
+    r = orca("worker-start", "--spec", task, f"--task-title={safe_title(d['title'])}", "--worktree", "current",
              "--agent", agent, *(["--model", model] if model and model != "default" else []), "--json")
     job = result(r).get("dispatchId")
     if r.returncode != 0 or not job:
@@ -42,6 +60,52 @@ if cap == "delegate":
         sys.exit(1)
     (state / "report").write_text(d["report"])
     print(json.dumps({"action": "async", "id": job}))
+elif cap == "crew-hire":
+    member = d["member"]
+    task = f"Read the brief at {d['brief']} and follow it."
+    r = orca("worker-start", f"--spec={task}", f"--task-title={d['title']}", "--worktree", "current",
+             f"--agent={member['harness']}", *([f"--model={member['model']}"] if member.get("model") else []), "--json")
+    job = result(r).get("dispatchId")
+    if r.returncode or not job:
+        sys.stderr.write(r.stderr or r.stdout)
+        sys.exit(1)
+    print(json.dumps({"id": job, "address": "dispatch:" + job}))
+elif cap == "crew-send":
+    body = d["text"]
+    if via_cmd() and any(c in body for c in UNSAFE):
+        # Windows .cmd can't carry this text safely: hand it over as a file, as briefs are
+        import hashlib
+        inbox = state / "messages"
+        inbox.mkdir(parents=True, exist_ok=True)
+        path = inbox / (hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] + ".txt")
+        path.write_text(body, encoding="utf-8")
+        body = f"sstack crew message: read {path}"
+    r = orca("send", f"--to={d['address']}", "--subject=sstack crew", f"--body={body}")
+    sys.stderr.write(r.stderr)
+    if r.returncode:
+        sys.stderr.write("Check orchestration in Settings → Experimental: https://orca.dev/docs/cli/orchestration\n")
+    sys.exit(r.returncode)
+elif cap == "crew-show":
+    r = orca("worker-show", "--dispatch", d["id"], "--json")
+    if r.returncode:
+        sys.exit(1 if "not found" in (r.stderr + r.stdout).lower() else 2)
+    w = result(r)
+    if not w:
+        sys.exit(2)
+    sys.exit(1 if w.get("liveness") in ("exited", "lost") else 0)
+elif cap == "crew-stop":
+    r = orca("worker-stop", "--dispatch", d["id"])
+    if r.returncode and "stop_unknown" not in (r.stderr + r.stdout):
+        sys.stderr.write(r.stderr or r.stdout)
+        sys.exit(1)
+    sys.exit(0)
+elif cap == "crew-probe":
+    status = subprocess.run([shutil.which("orca") or "orca", "status", "--json"], capture_output=True, text=True)
+    probe = orca("check", "--peek", "--json") if status.returncode == 0 else status
+    if probe.returncode:
+        sys.stderr.write("Enable orchestration in Settings → Experimental: https://orca.dev/docs/cli/orchestration\n")
+        sys.exit(1)
+    sys.exit(0)
 elif cap == "wait":
     r = orca("worker-show", "--dispatch", d["id"], "--json")
     w = result(r)

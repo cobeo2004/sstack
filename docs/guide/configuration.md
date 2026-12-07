@@ -388,6 +388,8 @@ top-level T3 thread). Under any other ADE, or none, dispatch fails with `dispatc
 the active ADE (…) has no [cli] cmd` and exits 1; set `via = "auto"` there instead. After a migrate, ask the user,
 then run the smoke test ([doctor.md](doctor.md#run-the-smoke-test)).
 
+The optional `[crew]` table controls persistent member coordination; see [crew mode](crew.md).
+
 ## How to change this
 
 - Loader: `lib/sstack_config.py` (`load`, `layers`, `source`, `steps`, `legacy`, `ades`, `resolve`,

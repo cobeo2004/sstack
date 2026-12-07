@@ -329,8 +329,62 @@ def _unattended(root):
     return f"{'on' if u['enabled'] else 'off'}, plan_gate {u['plan_gate']}"
 
 
+
+def _crew(root):
+    import sstack_config as C
+    import sstack_crew as crew
+    cfg = load(root)
+    options = C.crew(cfg)
+    adapter, _ = A.active(root, cfg, os.environ)
+    problems, warnings = [], []
+    repo_dir = dict(layers(root)).get('repo')
+    if repo_dir and (path := repo_dir / 'config.toml').is_file():
+        data = C._read(path)
+        if 'crew' in data and not C.trusted(root):
+            warnings.append(f'ignored: {path} [crew]; add the repo to ~/.sstack/repos.txt')
+    directories = crew.member_paths(root) if root else [home_dir() / 'crew/members']
+    if root and not C.trusted(root):
+        home, repo = directories
+        warnings.extend(f'ignored untrusted repo member: {path}' for path in sorted(repo.glob('*.md')))
+        directories = [home]
+    for directory in directories:
+        for path in sorted(directory.glob('*.md')):
+            if not crew.NAME.fullmatch(path.stem) or path.stem in ('all', 'idle'):
+                warnings.append(f'ignored invalid member filename: {path}')
+                continue
+            try:
+                member = crew.parse_member(path)
+                warnings.extend(crew.validate(cfg, (adapter or {}).get('toml', {}), member))
+            except ConfigError as exc:
+                problems.append(str(exc))
+    if root:
+        crew.read_roster(crew.state_dir(root))
+        counts = []
+        list(crew._events(crew.state_dir(root), warn=False, counts=counts))
+        if counts[0]:
+            warnings.append(f'skipped {counts[0]} invalid log line(s)')
+    if problems and options['enabled']:
+        raise ConfigError('; '.join(problems))
+    warnings.extend(problems)
+    if options['enabled'] and (not adapter or A.crew_kind(adapter) == 'none'):
+        warnings.append('no ADE with crew capability')
+    if options['enabled'] and adapter and adapter.get('name') == 'orca' and A.crew_kind(adapter) == 'hook':
+        with __import__('tempfile').TemporaryDirectory() as tmp:
+            try:
+                probe = A.crew_hook(adapter, 'crew-probe', {}, Path(tmp), os.environ, 10)
+            except A.HookTimeout:
+                probe = None
+            if probe is None or probe.returncode:
+                warnings.append('enable orchestration in Settings → Experimental: https://orca.dev/docs/cli/orchestration')
+    if warnings:
+        raise Warn('; '.join(warnings))
+    if not options['enabled']:
+        return 'off'
+    live = sum(m.get('status') == 'live' for n, m in crew.read_roster(crew.state_dir(root)).get('members', {}).items() if n != 'captain') if root else 0
+    return f"on ({crew._enabled_layer(root)}), start {options['start']}, ade {adapter['name']}, {live} live members"
+
 CHECKS = [("profile", _profile), ("config loads", _loads), ("no legacy files", _legacy), ("roles resolve", _roles), ("tiers", _tiers),
-          ("stage variants", _variants), ("workflow", _workflow), ("overnight", _overnight), ("unattended", _unattended),
+          ("stage variants", _variants), ("workflow", _workflow), ("overnight", _overnight), ("unattended", _unattended), ("crew", _crew),
           ("harness CLIs", _clis), ("active ADE", _ade), ("session harness", _session), ("hooks executable", _hooks),
           ("entry pointers", _pointers),
           ("skills resolve", _skills)]

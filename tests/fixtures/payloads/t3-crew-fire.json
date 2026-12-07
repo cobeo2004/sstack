@@ -1,0 +1,1 @@
+{"ade":"t3","action":"fire","calls":[{"member":"eng","tool":"t3_thread_interrupt","load_hint":"ToolSearch select:mcp__t3-code__t3_thread_interrupt","args":{"threadId":"thr-1"}}]}

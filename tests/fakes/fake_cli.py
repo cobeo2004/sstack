@@ -24,6 +24,53 @@ def opt(flag: str) -> str:
     return args[args.index(flag) + 1]
 
 
+def next_id(prefix):
+    counter = Path(log + "." + prefix + ".counter")
+    value = int(counter.read_text() if counter.exists() else "0") + 1
+    counter.write_text(str(value))
+    return f"{prefix}-{value}"
+
+
+if name == "t3" and args[:2] == ["thread", "start"] and "--json" in args:
+    if ("--provider" in args) != ("--model" in args):
+        print("--provider and --model go together", file=sys.stderr)
+        sys.exit(1)
+    sys.stdin.read()
+    print(json.dumps({"threadId": next_id("thr")}))
+    sys.exit(0)
+if name == "t3" and args[:2] == ["thread", "send"]:
+    sys.stdin.read()
+    sys.exit(int(os.environ.get("FAKE_T3_SEND_EXIT", "0")))
+if name == "t3" and args[:2] == ["thread", "show"]:
+    if args[2] in os.environ.get("FAKE_T3_GONE", "").split(","):
+        print(f"Thread {args[2]} is no longer available.", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({"threadId": args[2]}))
+    sys.exit(0)
+if name == "orca" and len(args) > 1:
+    sub = args[1]
+    gone = os.environ.get("FAKE_ORCA_GONE", "").split(",")
+    if sub == "worker-start" and os.environ.get("FAKE_ORCA_IDS"):
+        print(json.dumps({"ok": True, "result": {"dispatchId": next_id("ctx")}}))
+        sys.exit(0)
+    if sub in ("worker-show", "worker-stop") and any(arg in gone for arg in args[2:]):
+        print("stop_unknown" if sub == "worker-stop" else "not found", file=sys.stderr)
+        sys.exit(1)
+    if sub == "send":
+        sys.exit(1 if os.environ.get("FAKE_ORCA_SEND_FAIL") or os.environ.get("FAKE_ORCA_ORCH_OFF") else 0)
+    if sub == "check" and os.environ.get("FAKE_ORCA_MAILBOX") and not os.environ.get("FAKE_ORCA_ORCH_OFF"):
+        mailbox = Path(os.environ["FAKE_ORCA_MAILBOX"])
+        print(mailbox.read_text())
+        if "--peek" not in args:
+            mailbox.write_text("")
+        sys.exit(0)
+    if sub in ("check", "worker-stop"):
+        sys.exit(1 if os.environ.get("FAKE_ORCA_ORCH_OFF") else 0)
+if name == "orca" and args == ["status", "--json"]:
+    print(json.dumps({"ok": True}))
+    sys.exit(0)
+
+
 if name == "orca":
     sub = args[1] if len(args) > 1 else ""
     if sub == "worker-start":

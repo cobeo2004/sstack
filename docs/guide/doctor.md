@@ -210,6 +210,8 @@ open-task
 | 1 | any FAIL, or `--smoke` / `--prune-runs` outside a git repo |
 | 4 | `--smoke` in a tool ADE: payloads printed; make the calls, then `--smoke --check <dir>` |
 
+The crew check reports configuration, member files, and availability.
+
 ## How to change this
 
 - Checks and smoke test: `lib/sstack_doctor.py`; entry point `bin/sstack-doctor`.
