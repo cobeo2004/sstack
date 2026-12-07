@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Skills](https://img.shields.io/badge/skills-17-orange)
+![Skills](https://img.shields.io/badge/skills-18-orange)
 
 [Overview](#overview) • [Docs](#docs) • [Getting started](#getting-started) • [Agent prompts](#agent-prompts) • [Usage](#usage) • [Configuration](#configuration) • [Skills](#skills)
 
@@ -14,7 +14,7 @@
 
 ## Overview
 
-sstack is a set of 17 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
+sstack is a set of 18 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
 
 Any step can be delegated to another harness and model. For example, implement runs on pi + DeepSeek while review runs on a codex + claude panel. Small TOML files, one per role, harness, tier and ADE, control the routing.
 
@@ -50,6 +50,7 @@ section.
 
 - [Getting started](docs/guide/getting-started.md): install, check, first dispatch.
 - [Crew mode](docs/guide/crew.md): persistent members and messaging.
+- [Memory](docs/guide/memory.md): opt-in verbatim notes per repo, crew or member, session-start injection, the pi/Cursor bridge to remember, and backfill of past sessions.
 - [Configuration](docs/guide/configuration.md): split layout, four layers, merge rules, migrate, `sstack-config show`.
 - [The workflow](docs/guide/workflow.md): step folders, a custom step, `min_score`, disabling a step.
 - [The gate](docs/guide/gate.md): deterministic `verify`, protected files, and PR evidence checks.
@@ -62,7 +63,7 @@ section.
 - [Wiki](docs/guide/wiki.md): the sstack wiki, page format, `sstack-wiki index|backlinks|lint`, committed vs local only.
 - [Contributing](docs/guide/contributing.md): repo layout, tests, spec-first rule, PR rules.
 
-Contracts live in [`docs/spec/`](docs/spec/).
+Contracts live in [`docs/spec/`](docs/spec/). Third-party notices are in [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md).
 
 ## Getting started
 
@@ -269,6 +270,7 @@ proves each kind of check.
 | `diagram` | Architecture, sequence, data-flow, and state diagrams grounded in the code |
 | `code-graph` | Building the code graph and finding a diff's blast radius |
 | `crew` | Coordinating persistent project members |
+| `memory` | Verbatim notes of facts, decisions and in-flight state; reading them back, searching them, importing past sessions |
 | `practices` | Finding best-practice skills and docs for the repo's stack, linked in `.sstack/project.toml` `[practices]` |
 | `unslop` | Cleaning code slop and AI-sounding prose out of a diff before the PR |
 | `reflect` | Turning corrections into lessons, and repeated lessons into structural edits |

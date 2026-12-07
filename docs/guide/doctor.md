@@ -211,6 +211,8 @@ open-task
 | 4 | `--smoke` in a tool ADE: payloads printed; make the calls, then `--smoke --check <dir>` |
 
 The crew check reports configuration, member files, and availability.
+The memory check reports whether `[memory]` is on and from which layer, the remember version, store and
+bridge state, and the KB a session start injects; it warns when the bridge is off and why ([memory guide](memory.md)).
 
 ## How to change this
 

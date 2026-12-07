@@ -2,7 +2,7 @@
 
 ## Interface and storage
 
-The note, show, recall, promote and init commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`), the `session-start` hook, the pi/Cursor session-end bridge, the secret scrub, the backfill source adapters and the backfill command (dry run, `--yes`, `--via headless`, `--ingest`) are implemented.
+The note, show, recall, promote and init commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`), the `session-start` hook, the pi/Cursor session-end bridge, the secret scrub, the backfill source adapters and the backfill command (dry run, `--yes`, `--via headless`, `--ingest`) are implemented. Crew integration (`sstack-crew note`, memory in briefs, automatic crew events, `adopt`; R20–R22) is specified in [crew.md](crew.md).
 
 **CLI** `sstack-memory <cmd>`. Exit codes: 0 ok · 1 usage/config (argparse `error()` is overridden to exit 1,
 because argparse's default is 2) · 2 an external write failed (lock timeout, rename failed, dispatch failed

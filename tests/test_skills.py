@@ -14,7 +14,7 @@ ADE_BYPASSES = ["the `preview_*` tools", "`device_*` tools", "t3 thread start --
                 "orca goto --url", "Conductor workspace create", "mcp__t3-code__delegate_task",
                 "t3  thread start", "orca\tgoto", "Conductor  workspace create"]
 SKILLS_SET = {"crew", "sstack", "setup", "work", "grill", "swarm", "review", "unslop", "babysit", "how", "why",
-          "diagram", "code-graph", "reflect", "practices", "overnight", "wiki"}
+          "diagram", "code-graph", "reflect", "practices", "overnight", "wiki", "memory"}
 
 
 def skill_files():
@@ -159,3 +159,38 @@ class CrewSkillText(unittest.TestCase):
         self.assertIn('`crew`', (SKILLS / 'sstack' / 'SKILL.md').read_text())
         self.assertIn('sstack-crew init', (SKILLS / 'setup' / 'SKILL.md').read_text())
         self.assertTrue((SKILLS / 'crew' / 'SKILL.md').is_file())
+
+
+class MemorySkillText(unittest.TestCase):
+    """Answer key R15, R18, A9: the memory skill, its router row and start step, the setup row."""
+
+    def test_memory_skill_exists_and_neutral(self):
+        text = (SKILLS / "memory" / "SKILL.md").read_text(encoding="utf-8")
+        for needle in ("sstack-memory note", "recall", "promote", "--ingest", "Delegation", "reflect"):
+            self.assertIn(needle, text, needle)
+        self.assertNotIn("sstack-dispatch", text)
+        self.assertNotRegex(text, ADE_ONLY)
+
+    def test_router_memory_row_and_reflect_split(self):
+        router = ROUTER.read_text(encoding="utf-8")
+        rows = [l for l in router.splitlines() if l.startswith("| ")]
+        memory = [l for l in rows if l.endswith("| `memory` |")]
+        reflect = [l for l in rows if l.endswith("| `reflect` |")]
+        self.assertEqual(len(memory), 1)
+        self.assertIn("remember this", memory[0].lower())
+        self.assertNotIn('"remember this"', reflect[0])
+        self.assertNotIn('"remember this", "/reflect"', (SKILLS / "reflect" / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_router_start_step(self):
+        start = ROUTER.read_text(encoding="utf-8").split("## Start of every task", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("sstack-memory show --harness <h>", start)
+        self.assertIn("## sstack memory", start)
+        self.assertIn("exit 3", start)
+
+    def test_setup_names_memory_init(self):
+        self.assertIn("sstack-memory init", (SKILLS / "setup" / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_line_caps(self):
+        self.assertLessEqual(len(ROUTER.read_text(encoding="utf-8").splitlines()), 200)
+        self.assertLessEqual(len((SKILLS / "setup" / "SKILL.md").read_text(encoding="utf-8").splitlines()), 150)
+        self.assertLessEqual(len((SKILLS / "memory" / "SKILL.md").read_text(encoding="utf-8").splitlines()), 150)

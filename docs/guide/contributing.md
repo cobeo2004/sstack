@@ -20,12 +20,12 @@ sstack-config sync >/dev/null          # your ~/.sstack profile, as sstack-insta
 
 | path | holds |
 |---|---|
-| `bin/` | entry points: `sstack-dispatch`, `sstack-config`, `sstack-doctor`, `sstack-crew`, `sstack-ui`, `sstack-lessons`, `sstack-worktree`, `sstack-install`, `sstack-gate`, `sstack-pr-media`, `sstack-hook`, `sstack-reflect-hook`, `sstack-workflow`, `sstack-wiki` |
-| `lib/` | the code behind them: `sstack_config.py` (loader), `sstack_configcli.py`, `sstack_ade.py`, `sstack_dispatch.py`, `sstack_route.py`, `sstack_gate.py`, `sstack_doctor.py`, `sstack_crew.py`, `sstack_ui.py`, `sstack_lessons.py`, `sstack_worktree.py`, `sstack_workflow.py`, `sstack_wiki.py` |
+| `bin/` | entry points: `sstack-dispatch`, `sstack-config`, `sstack-doctor`, `sstack-crew`, `sstack-memory`, `sstack-ui`, `sstack-lessons`, `sstack-worktree`, `sstack-install`, `sstack-gate`, `sstack-pr-media`, `sstack-hook`, `sstack-reflect-hook`, `sstack-workflow`, `sstack-wiki` |
+| `lib/` | the code behind them: `sstack_config.py` (loader), `sstack_configcli.py`, `sstack_ade.py`, `sstack_dispatch.py`, `sstack_route.py`, `sstack_gate.py`, `sstack_doctor.py`, `sstack_crew.py`, `sstack_memory.py`, `sstack_ui.py`, `sstack_lessons.py`, `sstack_worktree.py`, `sstack_workflow.py`, `sstack_wiki.py` |
 | `defaults/` | the profile template `sstack-config sync` copies into `~/.sstack`: `config.toml`, `harnesses/`, `roles/`, `ades/`, `steps/` (the built-in workflow, docs/spec/workflow.md); `hooks/pi-sstack.ts` (pi hook extension) |
-| `skills/<name>/SKILL.md` | the 17 skills; `skills/sstack/` is the router |
+| `skills/<name>/SKILL.md` | the 18 skills; `skills/sstack/` is the router |
 | `ui/` | dashboard front end (`index.html`, `app.js`, `pages/*.js`, `tokens.css`) |
-| `docs/spec/` | contracts: `config.md`, `workflow.md`, `gate.md`, `ade.md`, `dispatch.md`, `doctor.md`, `hooks.md`, `ui.md` |
+| `docs/spec/` | contracts: `config.md`, `workflow.md`, `gate.md`, `ade.md`, `dispatch.md`, `doctor.md`, `hooks.md`, `crew.md`, `memory.md`, `ui.md` |
 | `docs/guide/` | these user and agent guides |
 | `docs/design.md` | design history and rationale |
 | `tests/` | `test_*.py` (stdlib `unittest`), `helpers.py`, `fakes/`, `fixtures/` |
@@ -66,6 +66,7 @@ Run one area while you work:
 | doctor, smoke | `test_doctor.py` |
 | dashboard | `test_ui.py` |
 | wiki, index, lint | `test_wiki.py` |
+| memory: notes, remember interop, hooks, bridge, backfill | `test_memory_*.py`, `test_crew_memory.py` |
 | skills lint | `test_skills.py` |
 | plugin manifests | `test_plugins.py` |
 | these guides | `test_docs.py` |
@@ -134,7 +135,8 @@ PASS roles resolve: …
 - **Every hook on every harness.** A new sstack hook adds a row to every
   `skills/sstack/harness-notes/*.md` (the snippet, or `none: <reason>`), its name to `HOOK_ROWS` in
   `test_skills.py`, its snippet to `HOOKS` in `bin/sstack-install`, and its payloads to
-  [docs/spec/hooks.md](../spec/hooks.md) with one fixture per harness.
+  [docs/spec/hooks.md](../spec/hooks.md) with one fixture per harness. An opt-in hook (the memory
+  `session-start` hook) prints its snippet from its own `init` (`sstack-memory init`) instead of `HOOKS`.
 - **Docs follow code.** A user-visible change updates the page in `docs/guide/` that covers it, and
   `test_docs.py` must pass.
 

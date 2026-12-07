@@ -873,6 +873,7 @@ def sessions(root, sources=SOURCES, since=None, thread=None):
 
 # ---- session-end bridge (R6, A6): pi/Cursor sessions into remember's staging file --------------
 
+OFF = 'memory off: set [memory] enabled = true'
 BRIDGE_HARNESSES = ('pi', 'cursor')
 _popen = subprocess.Popen  # test seam: patching subprocess.Popen itself would break every git call
 BRIDGE_GUARD = {'SSTACK_MEMORY_BRIDGE': '1', 'SSTACK_REFLECT': '1', 'REMEMBER_NESTED_SUMMARIZER': '1'}
@@ -1504,7 +1505,7 @@ def main(argv=None):
             return 0
         settings = config.memory(config.load(root))
         if not settings['enabled']:
-            print('memory off: set [memory] enabled = true')
+            print(OFF)
             return 3
         if root is None and not (a.cmd == 'status' or a.cmd == 'note' and a.scope == 'global' or a.cmd == 'show' and a.scopes and all(s == 'global' for s in a.scopes)):
             raise config.ConfigError('memory needs a git repo for repo scopes')

@@ -1,7 +1,7 @@
 ---
 summary: How crew mode's roster, lock, hire reservation and Orca/T3 paths fit together, and the traps the reviews found
 paths: lib/sstack_crew.py, defaults/ades/crew/, defaults/ades/orca.hook, skills/crew/SKILL.md
-updated: feat/crew-mode
+updated: 27a3575
 ---
 # Crew mode
 
@@ -27,3 +27,5 @@ updated: feat/crew-mode
 - A repo layer's `[crew]` table, member files and `captain.md` count only when the repo is in
   `~/.sstack/repos.txt`. The local layer is always trusted.
 - Unverified live: Orca same-Run join, `check --peek`, `send --to` address forms, Windows.
+- With `[memory]` on, `sstack-crew note`, hire briefs and automatic crew events use the memory
+  store; see [memory](memory.md). Memory failures go to stderr and never change a crew exit code.

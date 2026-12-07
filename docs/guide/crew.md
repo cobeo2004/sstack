@@ -40,6 +40,12 @@ Use `sstack-crew hire <name>`, then `sstack-crew send <name> <text>`. `sstack-cr
 
 The optional `--as` identity is self-asserted, not enforced. The roster, depth, live-member and pair-message limits guard coordination. Logs rotate at the configured size, keeping three files. Messages are stored verbatim, including any secrets.
 
+## Memory
+
+With `[memory]` on as well ([memory guide](memory.md)), `sstack-crew note "<text>" --as <name>` keeps a verbatim note in that member's scope; the Captain's notes, and `--crew`, go to the shared crew scope. With memory off, `note` exits 3. Hire and re-hire briefs and `sstack-crew captain` include the crew scope and the member's own, and hires, losses, fires and disbanding are noted in the crew scope automatically. Memory never makes a crew command fail.
+
+On T3, `sstack-crew adopt <name> --thread <id> --harness <h>` registers an existing thread as a live member, after the same checks as a hire. It writes a member file stub when none exists, sends the thread its identity, and backfills the thread into the member's scope (add `--via headless` to run the summary now). Other environments exit 5.
+
 ## How to change this
 
 The contract is [crew.md](../spec/crew.md); the implementation is `lib/sstack_crew.py`, with tests in `tests/test_crew_*.py`.
