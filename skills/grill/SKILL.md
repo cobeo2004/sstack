@@ -60,10 +60,28 @@ If running something would settle a question faster than talking (behaviour,
 timing, does this layout feel right), build a throwaway prototype, show it, and
 delete it once the question is answered.
 
+## Production bar
+
+The ticket describes the thing that ships, not a demo. Recommend what a senior
+engineer would merge and run, not the smallest thing that works; never scope to a
+"v1", "MVP" or "PoC" unless the user asks. Before Done, the frontier has covered
+each of these (skip one only by saying why it doesn't apply):
+
+- **Failure**: crash mid-operation, partial writes, a dependency down, bad input.
+- **State**: concurrent writers, stale or corrupt state, restart and recovery.
+- **Limits**: size, rate, cost, timeouts, loops; what happens at the limit.
+- **Security**: secrets, permissions, untrusted input, what gets logged.
+- **Compatibility**: existing users and config, upgrade path, platforms, off switch.
+- **Operability**: how the user sees it is healthy, and recovers by hand.
+- **Setup**: every manual step after merge, and which a command can do instead.
+- **Verification**: tests for the failure paths, not only the happy path.
+
+Each answer becomes a requirement; an R with a failure case says what happens in it.
+
 ## Done
 
-The session is done when the frontier is empty: every branch visited, nothing
-silently assumed. Then write `.sstack/runs/<slug>-<YYYYmmdd-HHMM>/decisions.md`:
+The session is done when the frontier is empty: every branch visited, the
+production bar covered, nothing silently assumed. Then write `.sstack/runs/<slug>-<YYYYmmdd-HHMM>/decisions.md`:
 
 - **PROBLEM** — what is wrong or missing today, in the user's words.
 - **AFFECTED USERS AND SYSTEMS** — who feels it, and what it touches (skills, code,
@@ -73,6 +91,7 @@ silently assumed. Then write `.sstack/runs/<slug>-<YYYYmmdd-HHMM>/decisions.md`:
 - **DONE WHEN** — a falsifiable check (a command, a page state, a number).
 - **REQUIREMENTS** — numbered `R1..Rn`, one testable promise each. `work` cites
   them from its plan and answer key; an uncited one is a requirement nobody built.
+- **FAILURE MODES AND LIMITS** — a table: case, behaviour, the R that promises it.
 - **DECISIONS** — each settled question and its answer.
 - **OUT OF SCOPE** — what was raised and ruled out.
 - **OPEN** — anything the user deferred, plainly.
