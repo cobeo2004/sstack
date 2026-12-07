@@ -172,8 +172,10 @@ class FixRoundTwo(TempEnv):
         self.assertNotIn('Traceback', r.stderr)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn('unknown', r.stderr)
-        cli = self.write(self.root, 'boom-t3', '#!/bin/sh\necho boom >&2\nexit 1\n')
+        cli = self.write(self.root, 'boom-t3', '#!/usr/bin/env python3\nimport sys\nprint("boom", file=sys.stderr)\nsys.exit(1)\n')
         cli.chmod(0o755)
+        if os.name == 'nt':
+            cli = self.write(self.root, 'boom-t3.cmd', f'@"{sys.executable}" "%~dp0boom-t3" %*\r\n')
         self.member('lead')
         r = self.run_crew('hire', 'lead', **{**e, 'T3CODE_CLI_PATH': str(cli)})
         self.assertEqual(r.returncode, 2)

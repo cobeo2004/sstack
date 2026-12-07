@@ -25,7 +25,7 @@ class CrewTrustOrcaFixes(TempEnv):
         self.assertEqual(mailbox.read_text(), 'important report')
         self.assertEqual(self.run_crew('init', '--home', **env).returncode, 0)
         self.assertEqual(mailbox.read_text(), 'important report')
-        subprocess.run([str(FAKES / 'orca'), 'orchestration', 'check', '--json'],
+        subprocess.run([str(FAKES / ('orca.cmd' if os.name == 'nt' else 'orca')), 'orchestration', 'check', '--json'],
                        env={**os.environ, **env}, check=True, capture_output=True)
         self.assertEqual(mailbox.read_text(), '')
 

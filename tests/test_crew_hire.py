@@ -1,5 +1,6 @@
 """Crew hire starts members with their identity and enforces caps."""
 import json
+from helpers import REPO
 from test_crew_cli import CrewCLITests
 from test_dispatch import T3_CLI
 
@@ -98,4 +99,4 @@ class CrewSkillHireTests(__import__("helpers").TempEnv):
         self.write(self.home / '.sstack', 'crew/members/eng.md', '---\nharness: codex\nskill: work\n---\n')
         self.assertEqual(self.run_crew('hire', 'eng', **e).returncode, 0)
         brief = (crew.state_dir(self.root) / 'briefs/eng.md').read_text(encoding='utf-8')
-        self.assertIn('skills/work/SKILL.md', brief)
+        self.assertIn(str(REPO / 'skills' / 'work' / 'SKILL.md'), brief)
