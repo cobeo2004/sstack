@@ -363,3 +363,7 @@ sstack-config sync [--dry-run]
 missing key config.toml <key>; run sstack-config sync` for what sync would add.
 
 Dashboard HTTP interface: docs/spec/ui.md.
+
+## [memory]
+
+Opt-in settings: `enabled` (false), `inject_max_kb` (8), `memory_max_kb` (64), `backfill_since` ("30d"), and `backfill_remember_days` (7). Sizes and days are positive integers; since is a number followed by d, w, or m. `SSTACK_MEMORY=0|1` overrides enabled. Untrusted repository-layer memory settings are ignored; local settings remain effective.

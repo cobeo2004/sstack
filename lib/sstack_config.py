@@ -6,6 +6,7 @@ tiers/ ades/ (one file per thing, replaced whole). <sstack>/defaults is the prof
 `sstack-config sync` copies into home; at runtime only its code files (steps/*/run.sh, ades/*.hook)
 are read, as a fallback when no layer has one."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -172,6 +173,8 @@ def load(root: Path | None, _ls: list | None = None) -> dict:
             data["decider"].pop("url", None)
         if name == "repo" and "crew" in data and root is not None and not trusted(root):
             data.pop("crew")
+        if name == "repo" and "memory" in data and root is not None and not trusted(root):
+            data.pop("memory")
         cfg = merge(cfg, data)
     if "harness" in cfg:
         cfg["harness"] = {k: v for k, v in cfg["harness"].items() if v.get("enabled") is not False}
@@ -224,6 +227,30 @@ def crew(cfg: dict, env=None) -> dict:
             raise ConfigError("SSTACK_CREW must be 0 or 1")
         values["enabled"] = env["SSTACK_CREW"] == "1"
     return values
+
+MEMORY_DEFAULTS = {"enabled": False, "inject_max_kb": 8, "memory_max_kb": 64,
+                   "backfill_since": "30d", "backfill_remember_days": 7}
+
+
+def memory(cfg: dict, env=None) -> dict:
+    env = os.environ if env is None else env
+    table = cfg.get("memory", {})
+    if not isinstance(table, dict):
+        raise ConfigError("[memory] must be a table")
+    values = {**MEMORY_DEFAULTS, **{k: table[k] for k in MEMORY_DEFAULTS if k in table}}
+    if type(values["enabled"]) is not bool:
+        raise ConfigError("[memory] enabled must be true or false")
+    for key in ("inject_max_kb", "memory_max_kb", "backfill_remember_days"):
+        if type(values[key]) is not int or values[key] < 1:
+            raise ConfigError(f"[memory] {key} must be a positive integer")
+    if not isinstance(values["backfill_since"], str) or not re.fullmatch(r"\d+[dwm]", values["backfill_since"]):
+        raise ConfigError("[memory] backfill_since must be a number followed by d, w or m")
+    if "SSTACK_MEMORY" in env:
+        if env["SSTACK_MEMORY"] not in ("0", "1"):
+            raise ConfigError("SSTACK_MEMORY must be 0 or 1")
+        values["enabled"] = env["SSTACK_MEMORY"] == "1"
+    return values
+
 
 def source(root: Path | None, kind: str, name: str | None, _ls: list | None = None) -> tuple[str, Path] | None:
     """(layer, path) of the file that wins for one thing: kind = config | project | harnesses |
