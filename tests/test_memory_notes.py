@@ -45,3 +45,28 @@ class AtomicWrite(helpers.TempEnv):
             with self.assertRaises(OSError): M._atomic_write(path, 'new')
         self.assertEqual(path.read_text(), 'old')
         self.assertFalse(list(self.root.glob('*.tmp')))
+
+
+class OutsideRepo(helpers.TempEnv):
+    def test_global_operations_and_repo_rejection(self):
+        with mock.patch.dict(os.environ, {'SSTACK_MEMORY': '1'}), mock.patch.object(M.config, 'git_root', return_value=None), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(M.main(['note', 'global text', '--scope', 'global']), 0)
+            self.assertEqual(M.main(['show', '--scope', 'global']), 0)
+            self.assertIn('global text', out.getvalue())
+            self.assertEqual(M.main(['status']), 0)
+            self.assertEqual(M.main(['note', 'x']), 1)
+            self.assertIn('git repo', err.getvalue())
+
+    def test_usage_lock_and_variants(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            M.main(['note'])
+        self.assertEqual(error.exception.code, 1)
+        with mock.patch.dict(os.environ, {'SSTACK_MEMORY': '1'}), mock.patch.object(M.config, 'git_root', return_value=self.root), mock.patch.object(M, '_try_flock', side_effect=TimeoutError('locked')), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(M.main(['note', 'x']), 2)
+        with mock.patch.dict(os.environ, {'SSTACK_MEMORY': '1'}), mock.patch.object(M.config, 'git_root', return_value=self.root), mock.patch('sys.stdin', io.StringIO('from stdin')), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(M.main(['note', '-', '--scope', 'member:alice', '--as', 'tester']), 0)
+        data = M.scope_path(self.root, 'member:alice').read_text()
+        self.assertIn('| tester |', data)
+        self.assertIn('from stdin', data)
+        with self.assertRaises(M.config.ConfigError):
+            M.scope_path(self.root, 'member:../bad')

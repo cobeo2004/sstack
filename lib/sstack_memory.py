@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import sstack_config as config
@@ -25,7 +25,7 @@ REMEMBER_HEADER = re.compile(r'^## \d\d:\d\d \|', re.M)
 
 def paths(root):
     base = config.home_dir() / 'memory'
-    return {'base': base, 'repo': base / crew.repo_key(root), 'lock': base / 'memory.lock'}
+    return {'base': base, 'repo': base / crew.repo_key(root) if root else None, 'lock': base / 'memory.lock'}
 
 
 def enabled_layer(root):
@@ -42,6 +42,7 @@ def enabled_layer(root):
 def scope_path(root, scope):
     p = paths(root)
     if scope == 'global': return p['base'] / 'global.md'
+    if root is None: raise config.ConfigError('repo scope needs a git repo')
     if scope in ('project', 'crew'): return p['repo'] / (scope + '.md')
     if scope.startswith('member:') and crew.NAME.fullmatch(scope[7:]) and scope[7:] not in ('all', 'idle'):
         return p['repo'] / ('member-' + scope[7:] + '.md')
@@ -141,9 +142,12 @@ def show(root, scopes=None, max_kb=None, harness=None):
         path = scope_path(root, scope)
         if path.exists(): entries.extend(_entries(path.read_text(encoding='utf-8')))
     entries.sort(key=lambda e: ENTRY.match(e).group(1), reverse=True)
-    history = paths(root)['repo'] / 'history'
-    for path in sorted(history.glob('*.md'), reverse=True)[:3]:
-        entries.append(path.read_text(encoding='utf-8'))
+    if root is not None:
+        history = paths(root)['repo'] / 'history'
+        today = datetime.now().astimezone().date()
+        for age in range(3):
+            path = history / ((today - timedelta(days=age)).isoformat() + '.md')
+            if path.is_file(): entries.append(path.read_text(encoding='utf-8'))
     out = '## sstack memory\n'
     for i, entry in enumerate(entries):
         remaining = len(entries) - i - 1
@@ -190,7 +194,8 @@ def promote(root, ident, page, scope='repo', create=False, summary=None, yes=Fal
         raise config.ConfigError('invalid wiki page')
     with locked(root):
         base = paths(root)
-        candidates = sorted(base['repo'].glob('*.md')) + sorted(base['base'].glob('global.md'))
+        candidates = (sorted(base['repo'].glob('*.md')) + sorted(base['base'].glob('global.md'))
+                      + sorted(base['repo'].glob('*.archive/*.md')) + sorted(base['base'].glob('global.archive/*.md')))
         found = None
         for path in candidates:
             original = path.read_text(encoding='utf-8')
@@ -268,10 +273,11 @@ def main(argv=None):
         if not settings['enabled']:
             print('memory off: set [memory] enabled = true')
             return 3
-        if root is None: raise config.ConfigError('memory needs a git repo')
+        if root is None and not (a.cmd == 'status' or a.cmd == 'note' and a.scope == 'global' or a.cmd == 'show' and a.scopes and all(s == 'global' for s in a.scopes)):
+            raise config.ConfigError('memory needs a git repo for repo scopes')
         if a.cmd == 'status':
             base = paths(root)
-            scopes = {p.stem: p.stat().st_size for p in sorted(base['repo'].glob('*.md'))}
+            scopes = {p.stem: p.stat().st_size for p in sorted(base['repo'].glob('*.md'))} if root else {}
             global_path = base['base'] / 'global.md'
             if global_path.exists(): scopes['global'] = global_path.stat().st_size
             data = dict(enabled=True, layer=enabled_layer(root), store=None, bridge={'on': False, 'reason': 'remember integration not available'}, scopes=scopes, last_backfill=None)

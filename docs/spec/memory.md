@@ -1,7 +1,8 @@
 # Memory contract
 
 ## Interface and storage
- (settled in S1, the spec)
+
+The note, show, recall and promote commands below are implemented. Init, remember interop, hooks, bridge and backfill are planned.
 
 **CLI** `sstack-memory <cmd>`. Exit codes: 0 ok · 1 usage/config (argparse `error()` is overridden to exit 1,
 because argparse's default is 2) · 2 an external write failed (lock timeout, rename failed, dispatch failed
@@ -87,7 +88,7 @@ case carries a reason string that `status` and doctor print.
 
 Orca backfill is skipped, unverified.
 
-## Backfill and injection
+## Backfill and injection (planned)
 
 Session start injects notes first, then remember files for pi and Cursor within the configured budget. Claude and Codex receive notes only. Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day summaries and ingests them with an idempotent source and message marker ledger. Older days and completed staging days go to history; today is never backfilled.
 
@@ -118,10 +119,24 @@ Session start injects notes first, then remember files for pi and Cursor within 
 | promote target missing / declined | Promote::{test_missing_page_refused, test_preview_without_yes_writes_nothing} |
 
 
-## Backfill manifest and ledger
+## Backfill manifest and ledger (planned)
 
 A manifest contains `days`, mapping dates to `report`, `sources` (source, id, marker), and `dest`, plus `scope`. Each successful import records source, id, marker, day, sha256(summary), and dest in the JSONL ledger. Missing reports and reports without a `SUMMARY:` block are skipped without ledger updates. A rerun skips an already imported day, hash and destination. A completed remember staging day goes to history.
 
-## Scrubbing
+## Scrubbing (planned)
 
 Before dispatch, scrub 15 gitleaks rules plus three local rules: .env KEY/TOKEN/SECRET/PASSWORD assignments, URL passwords, and Authorization: Bearer headers. The gitleaks rules are aws-access-token, github-pat, github-fine-grained-pat, github-oauth, gitlab-pat, slack-bot-token, slack-webhook-url, stripe-access-token, private-key, jwt, anthropic-api-key, openai-api-key, gcp-api-key, npm-access-token, and huggingface-access-token. Replace matches with `[REDACTED:<rule>]`. Notes are stored as typed.
+
+## Implemented notes and recall details
+
+A note header is followed by the text as supplied and two newline characters. Lines matching
+`^### \S+ \| [^\n]+ \| n-[0-9a-f]{8}$` or `^## \d\d:\d\d \|` are reserved.
+`--replace` saves the old content in `replaced-YYYYMMDD-HHMMSS-ffffff.md`. When a scope
+exceeds `memory_max_kb`, complete oldest entries are appended to the current date archive; a
+single oversized entry remains in the scope. `show` includes history for today and the two
+preceding calendar days, based on filenames. Global note, global-only show, and status work
+outside a git repository. Repo scopes require a repository.
+
+`recall` searches each selected source line by line with case-insensitive AND terms; JSON results
+contain `source`, `path`, `line` and `text`. Promotion searches active and archived notes, previews
+without `--yes`, and updates the note only after the wiki page and index pass lint.
