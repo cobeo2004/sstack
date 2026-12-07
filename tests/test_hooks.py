@@ -38,7 +38,11 @@ class HookTests(TempEnv):
                  ("session-end", "codex", "codex-session-end", T, []),
                  ("session-end", "cursor", "cursor-session-end", T, []),
                  ("session-end", "cursor", "cursor-session-end-no-transcript", None, []),
-                 ("session-end", "pi", "pi-session-end", T, [])]
+                 ("session-end", "pi", "pi-session-end", T, []),
+                 ("session-start", "claude", "claude-session-start", T, []),
+                 ("session-start", "codex", "codex-session-start", T, []),
+                 ("session-start", "cursor", "cursor-session-start", None, []),
+                 ("session-start", "pi", "pi-session-start", T, [])]
         for event, harness, name, transcript, files in cases:
             with self.subTest(name):
                 self.assertEqual(self.normalized(event, harness, name),
@@ -156,4 +160,9 @@ class HookTests(TempEnv):
         ts = (REPO / "defaults" / "hooks" / "pi-sstack.ts").read_text()
         for needle in ("tool_result", "session_shutdown", "sstack-hook", "post-edit", "session-end",
                        "isError"):
+            self.assertIn(needle, ts)
+
+    def test_pi_extension_session_start(self):
+        ts = (REPO / "defaults" / "hooks" / "pi-sstack.ts").read_text()
+        for needle in ("session_start", "before_agent_start", "session-start", "customType", "display: false"):
             self.assertIn(needle, ts)

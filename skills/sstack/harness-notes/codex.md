@@ -10,6 +10,7 @@
 | drive a device | the active ADE's note; else the repo's mobile runner (e.g. `maestro test`) or the `agent-device` CLI from the shell |
 | post-edit hook | `PostToolUse` matcher `apply_patch` in `~/.codex/hooks.json` → `<sstack>/bin/sstack-hook post-edit --harness codex`; needs `hooks = true` under `[features]`; trust the new hook when codex asks (the installer prints the snippet) |
 | end-of-session hook | `SessionEnd` in `~/.codex/hooks.json` → `<sstack>/bin/sstack-hook session-end --harness codex` (the installer prints the snippet) |
+| session-start hook | opt-in memory: `SessionStart` in `~/.codex/hooks.json` → `<sstack>/bin/sstack-hook session-start --harness codex`, which prints the memory notes into context (`sstack-memory init` prints the snippet; nothing is printed while `[memory]` is off) |
 
 - Headless child: `codex exec -m <m> -c model_reasoning_effort=<e> -`; read-only
   roles use `--sandbox read-only` (set in `~/.sstack/harnesses/codex.toml`, synced from the template).

@@ -2,7 +2,7 @@
 
 ## Interface and storage
 
-The note, show, recall and promote commands below are implemented. Init, remember interop, hooks, bridge and backfill are planned.
+The note, show, recall and promote commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`) and the `session-start` hook are implemented. Init, the session-end bridge and backfill are planned.
 
 **CLI** `sstack-memory <cmd>`. Exit codes: 0 ok · 1 usage/config (argparse `error()` is overridden to exit 1,
 because argparse's default is 2) · 2 an external write failed (lock timeout, rename failed, dispatch failed
@@ -44,6 +44,11 @@ file is unlinked. Ledger appends hold the lock.
 - Release = `rmtree` only when our owner marker (and on POSIX our pid) is present.
 - Platform test seam: `_is_windows()`.
 
+`RememberLock(store, name='staging.lock', timeout=10)` is a context manager; a timeout raises `TimeoutError`
+(an `OSError`, so the CLI exits 2) and writes nothing. `staging_append(store, day, text)` takes a
+`YYYY-MM-DD` day and an entry that starts with `## HH:MM |`; anything else is refused before the lock.
+`remember_today()` is the date in `REMEMBER_TZ` when that names a zone, else local.
+
 **Bridge append (A6, recon-2a §2).** Under `staging.lock`: if `today-<d>.md` is non-empty, write `\n`, then the
 entry `## HH:MM | <branch>\n<summary>\n`, as a plain append. `<d>` = date in `REMEMBER_TZ`, else local. The
 bridge never touches `now.md`, `*.done.md` or remember's cursors. The scout child gets `SSTACK_MEMORY_BRIDGE=1`,
@@ -54,9 +59,25 @@ so neither sstack nor remember recurses on the child's session.
 `remember@claude-plugins-official`, `user` scope entry else the first, A10) · `plugin.json` version `0.43.*` ·
 `python3 -B -m pipeline.entry_header --ere entry` (cwd = installPath, 5 s timeout) exits 0 and its ERE matches
 `## 09:05 | b` · a store record exists. The store record is `<primary>/.remember/tmp/session-slug` with
-`format=1`, `status=ok`, `project_dir` == primary. In external mode (`~/.remember/config.json` present) sstack
+`format=1`, `status=ok` and a `project_dir` that is the primary checkout or one of its worktrees (remember
+records the checkout the last session ran in, so a worktree session leaves the worktree path there while its
+store stays at the primary's `.remember/`). In external mode (`~/.remember/config.json` present) sstack
 scans `~/.remember/*/tmp/session-slug` for the same match. sstack never computes remember's slug. Every "off"
-case carries a reason string that `status` and doctor print.
+case carries a reason string that `status` and doctor print:
+
+| reason | when |
+|---|---|
+| `memory off` | `[memory] enabled` is false |
+| `remember not installed` | no `remember@claude-plugins-official` entry with an `installPath` |
+| `remember <v> is not 0.43.x` / `remember version unknown is not 0.43.x` | `plugin.json` version outside 0.43.x or unreadable |
+| `remember entry_header check failed` | the `entry_header` run failed, timed out (5 s) or printed nothing |
+| `remember entry header does not match` | its ERE doesn't match `## 09:05 \| b` |
+| `no remember session-slug record` (`… (external mode)`) | no record file |
+| `remember session-slug record not usable (format=…, status=…)` | this repo's record isn't `format=1`/`status=ok` |
+| `remember session-slug record is for another project` | no record's `project_dir` belongs to this repo |
+
+`status` prints `store` and `bridge` (`on`, `version`, `reason`). `recall --source remember` reads the store's
+`*.md` files (symlinks skipped) only while the bridge is on.
 
 
 ## Failure modes and limits
@@ -88,9 +109,19 @@ case carries a reason string that `status` and doctor print.
 
 Orca backfill is skipped, unverified.
 
-## Backfill and injection (planned)
+## Session-start injection
 
-Session start injects notes first, then remember files for pi and Cursor within the configured budget. Claude and Codex receive notes only. Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day summaries and ingests them with an idempotent source and message marker ledger. Older days and completed staging days go to history; today is never backfilled.
+`sstack-hook session-start --harness <h>` calls `inject(root, harness)` (contract in [hooks.md](hooks.md#session-start)).
+It returns `''` when memory is off, when `SSTACK_MEMORY_BRIDGE` is set, or when there is nothing but the header;
+otherwise the `show` text. `show --harness pi|cursor` appends remember's files after the notes when the bridge is
+on, each as a `### remember <file>` block, in remember's order (`identity.md`, `core-memories.md`,
+`today-<remember_today>.md`, `now.md`, `recent.md`, `archive.md`), skipping empty, symlinked and git-tracked
+files (one `git ls-files` in the store; if git can't be run, all are skipped). Everything shares one budget;
+the first item that doesn't fit and all after it become the pointer line.
+
+## Backfill (planned)
+
+Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day summaries and ingests them with an idempotent source and message marker ledger. Older days and completed staging days go to history; today is never backfilled.
 
 ## Failure mode test mapping
 

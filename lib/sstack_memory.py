@@ -5,10 +5,13 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import tomllib
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -21,6 +24,252 @@ from sstack_dispatch import LOCK_BYTE
 ENTRY = re.compile(r'^### (\S+) \| ([^\n]+) \| (n-[0-9a-f]{8})\n', re.M)
 COLLISION = re.compile(r'^### \S+ \| [^\n]+ \| n-[0-9a-f]{8}$', re.M)
 REMEMBER_HEADER = re.compile(r'^## \d\d:\d\d \|', re.M)
+
+
+REMEMBER_PLUGIN = 'remember@claude-plugins-official'
+REMEMBER_FILES = ('identity.md', 'core-memories.md', 'today', 'now.md', 'recent.md', 'archive.md')
+ENTRY_HEADER_TIMEOUT = 5
+
+
+def remember_install():
+    """remember's install as Claude Code records it: {'path', 'version'}, or None when absent."""
+    try:
+        data = json.loads((Path.home() / '.claude' / 'plugins' / 'installed_plugins.json').read_text(encoding='utf-8'))
+        entries = [e for e in data['plugins'][REMEMBER_PLUGIN] if isinstance(e, dict) and e.get('installPath')]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not entries: return None
+    entry = next((e for e in entries if e.get('scope') == 'user'), entries[0])
+    path = Path(entry['installPath'])
+    try:
+        version = json.loads((path / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8')).get('version')
+    except (OSError, ValueError, AttributeError):
+        version = None
+    return {'path': path, 'version': version if isinstance(version, str) else None}
+
+
+def entry_header_ere(path):
+    """The entry-header ERE the installed remember prints, or None on any failure."""
+    try:
+        r = subprocess.run([sys.executable, '-B', '-m', 'pipeline.entry_header', '--ere', 'entry'], cwd=path,
+                           capture_output=True, text=True, encoding='utf-8', errors='replace',
+                           timeout=ENTRY_HEADER_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def _slug_record(path):
+    try:
+        lines = path.read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return dict(line.split('=', 1) for line in lines if '=' in line)
+
+
+def _same_repo(project_dir, primary):
+    """True when remember's project_dir is the primary checkout or one of its worktrees."""
+    if not project_dir: return False
+    path = Path(project_dir)
+    try:
+        if path.resolve() == primary: return True
+        return path.is_dir() and crew._primary(path) == primary
+    except (OSError, config.ConfigError):
+        return False
+
+
+def store(root):
+    """(store dir, None) from remember's own session-slug record, or (None, reason). sstack never
+    computes remember's slug: it only reads the record remember wrote."""
+    primary = crew._primary(root)
+    home = Path.home() / '.remember'
+    if (home / 'config.json').is_file():
+        candidates = sorted(home.glob('*/tmp/session-slug'))
+        if not candidates: return None, 'no remember session-slug record (external mode)'
+    else:
+        candidates = [primary / '.remember' / 'tmp' / 'session-slug']
+        if not candidates[0].is_file(): return None, 'no remember session-slug record'
+    reason = 'remember session-slug record is for another project'
+    for path in candidates:
+        rec = _slug_record(path)
+        if rec is None: continue
+        if rec.get('format') != '1' or rec.get('status') != 'ok':
+            if _same_repo(rec.get('project_dir'), primary):
+                reason = f"remember session-slug record not usable (format={rec.get('format')}, status={rec.get('status')})"
+            continue
+        if _same_repo(rec.get('project_dir'), primary):
+            return path.parent.parent, None
+    return None, reason
+
+
+def bridge_state(root):
+    """{'on', 'store', 'version', 'reason'}: whether sstack may read and write remember's store."""
+    state = {'on': False, 'store': None, 'version': None, 'reason': None}
+    try:
+        if not config.memory(config.load(root))['enabled']:
+            return {**state, 'reason': 'memory off'}
+    except (config.ConfigError, tomllib.TOMLDecodeError) as e:
+        return {**state, 'reason': f'bad config: {e}'}
+    if root is None: return {**state, 'reason': 'not in a git repo'}
+    install = remember_install()
+    if install is None: return {**state, 'reason': 'remember not installed'}
+    state['version'] = install['version']
+    if not install['version'] or not re.fullmatch(r'0\.43\.\d+', install['version']):
+        return {**state, 'reason': f"remember {install['version'] or 'version unknown'} is not 0.43.x"}
+    ere = entry_header_ere(install['path'])
+    if ere is None: return {**state, 'reason': 'remember entry_header check failed'}
+    try:
+        if not re.search(ere, '## 09:05 | b'): return {**state, 'reason': 'remember entry header does not match'}
+    except re.error:
+        return {**state, 'reason': 'remember entry header does not match'}
+    try:
+        path, reason = store(root)
+    except config.ConfigError as e:
+        return {**state, 'reason': str(e)}
+    if path is None: return {**state, 'reason': reason}
+    return {**state, 'on': True, 'store': path}
+
+
+LOCK_WAIT = 10.0
+ADOPT_AGE = 30.0  # remember adopts a lock dir with no pid file after 30 s
+WINDOWS_STEAL_AGE = 600.0  # Windows never checks a pid: a numeric pid is stolen only by age
+
+
+def _is_windows():
+    return os.name == 'nt'
+
+
+def _pid_alive(pid):
+    if pid <= 0: return False
+    try:
+        os.kill(pid, 0)  # POSIX only: on Windows os.kill terminates the process
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+class RememberLock:
+    """remember's mkdir lock (<store>/tmp/<name>), followed by contract, not by code: the dir is the
+    lock, POSIX owners write `pid`, Windows owners write no pid file, and our ownership marker is an
+    `owner.sstack.<uuid>` file inside it. Takeover only as docs/spec/memory.md lists."""
+
+    def __init__(self, store, name='staging.lock', timeout=None):
+        self.dir = Path(store) / 'tmp' / name
+        self.marker = 'owner.sstack.' + uuid.uuid4().hex
+        self.timeout = LOCK_WAIT if timeout is None else timeout
+
+    def _own(self, pid_exclusive=False):
+        (self.dir / self.marker).write_text('', encoding='utf-8')
+        if not _is_windows():
+            with open(self.dir / 'pid', 'x' if pid_exclusive else 'w', encoding='utf-8') as f:
+                f.write(str(os.getpid()))
+
+    def _age(self):
+        return time.time() - self.dir.stat().st_mtime
+
+    def _steal(self, seen):
+        claim = self.dir / f'pid.stealing.{os.getpid()}'
+        try:
+            os.rename(self.dir / 'pid', claim)
+        except OSError:
+            return False  # someone else is stealing or released it
+        if claim.read_text(encoding='utf-8').strip() != seen:
+            os.rename(claim, self.dir / 'pid')  # it changed hands meanwhile: give it back
+            return False
+        self._own()
+        claim.unlink()
+        return True
+
+    def _adopt(self):
+        try:
+            os.mkdir(self.dir / 'adopt')
+        except OSError:
+            return False
+        try:
+            if (self.dir / 'pid').exists() or list(self.dir.glob('pid.stealing.*')): return False
+            if _is_windows():
+                with open(self.dir / self.marker, 'x', encoding='utf-8'): pass
+            else:
+                self._own(pid_exclusive=True)
+            return True
+        except OSError:
+            return False
+        finally:
+            with contextlib.suppress(OSError): os.rmdir(self.dir / 'adopt')
+
+    def _takeover(self):
+        try:
+            age = self._age()
+            pid = (self.dir / 'pid').read_text(encoding='utf-8').strip() if (self.dir / 'pid').exists() else None
+        except OSError:
+            return False
+        if pid is not None:
+            if not pid.isdigit(): return False
+            if _is_windows():
+                return age >= WINDOWS_STEAL_AGE and self._steal(pid)
+            return not _pid_alive(int(pid)) and self._steal(pid)
+        if list(self.dir.glob('pid.stealing.*')) or age < ADOPT_AGE: return False
+        return self._adopt()
+
+    def acquire(self):
+        self.dir.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                os.mkdir(self.dir)
+            except FileExistsError:
+                if self._takeover(): return self
+            else:
+                try:
+                    self._own()
+                except OSError:
+                    shutil.rmtree(self.dir, ignore_errors=True)
+                    raise
+                return self
+            if time.monotonic() >= deadline: raise TimeoutError(f'{self.dir} is held')
+            time.sleep(.05)
+
+    def release(self):
+        if not (self.dir / self.marker).exists(): return
+        if not _is_windows():
+            try:
+                if (self.dir / 'pid').read_text(encoding='utf-8').strip() != str(os.getpid()): return
+            except OSError:
+                return
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+def remember_today():
+    """Today in REMEMBER_TZ when it names a zone, else local: the day remember's live writer uses."""
+    tz = os.environ.get('REMEMBER_TZ')
+    if tz:
+        try:
+            from zoneinfo import ZoneInfo
+            return datetime.now(ZoneInfo(tz)).date().isoformat()
+        except Exception:
+            pass
+    return datetime.now().astimezone().date().isoformat()
+
+
+def staging_append(store, day, text, timeout=None):
+    """Append one remember entry to <store>/today-<day>.md under staging.lock, the way remember's own
+    staging append does: a blank line first when the file is non-empty, then the entry."""
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day): raise ValueError(f'bad day {day!r}')
+    if not REMEMBER_HEADER.match(text): raise ValueError('entry must start with "## HH:MM | <branch>"')
+    path = Path(store) / f'today-{day}.md'
+    with RememberLock(store, timeout=timeout):
+        sep = '\n' if path.exists() and path.stat().st_size else ''
+        with path.open('a', encoding='utf-8', newline='') as f:
+            f.write(sep + text.rstrip('\n') + '\n')
+    return path
 
 
 def paths(root):
@@ -148,6 +397,9 @@ def show(root, scopes=None, max_kb=None, harness=None):
         for age in range(3):
             path = history / ((today - timedelta(days=age)).isoformat() + '.md')
             if path.is_file(): entries.append(path.read_text(encoding='utf-8'))
+    if harness in ('pi', 'cursor') and root is not None:
+        bridge = bridge_state(root)
+        if bridge['on']: entries += remember_files(bridge['store'])
     out = '## sstack memory\n'
     for i, entry in enumerate(entries):
         remaining = len(entries) - i - 1
@@ -157,6 +409,37 @@ def show(root, scopes=None, max_kb=None, harness=None):
             break
         out += entry
     return out
+
+
+def remember_files(store):
+    """remember's files in the order remember loads them, as `### remember <name>` blocks. Like
+    remember, it refuses symlinked files and files git tracks."""
+    store = Path(store)
+    names = [f'today-{remember_today()}.md' if n == 'today' else n for n in REMEMBER_FILES]
+    try:
+        r = subprocess.run(['git', '-C', str(store), 'ls-files', '-z', '--', *names], capture_output=True,
+                           text=True, encoding='utf-8', errors='replace', timeout=10, stdin=subprocess.DEVNULL)
+        tracked = set(r.stdout.split('\0')) if r.returncode == 0 else set()
+    except (OSError, subprocess.SubprocessError):
+        tracked = set(names)  # can't tell: refuse them all
+    blocks = []
+    for name in names:
+        path = store / name
+        if name in tracked or path.is_symlink() or not path.is_file(): continue
+        try:
+            text = path.read_text(encoding='utf-8').strip('\n')
+        except (OSError, UnicodeDecodeError):
+            continue
+        if text: blocks.append(f'### remember {name}\n{text}\n\n')
+    return blocks
+
+
+def inject(root, harness):
+    """What session-start prints: the notes (and remember's files on pi/cursor), or '' for nothing."""
+    if os.environ.get('SSTACK_MEMORY_BRIDGE'): return ''
+    if not config.memory(config.load(root))['enabled']: return ''
+    text = show(root, None if root else ['global'], harness=harness)
+    return '' if text == '## sstack memory\n' else text
 
 
 def recall(root, terms, sources=None):
@@ -172,6 +455,10 @@ def recall(root, terms, sources=None):
     if 'wiki' in sources:
         for scope in ('repo', 'global'):
             files += [(f'wiki:{scope}:{name}', page.path) for name, page in wiki.load(wiki.wiki_dir(scope, root)).items() if name != 'lessons']
+    if 'remember' in sources:
+        bridge = bridge_state(root)
+        if bridge['on']:
+            files += [('remember:' + p.name, p) for p in sorted(bridge['store'].glob('*.md')) if not p.is_symlink()]
     hits = []
     for label, path in files:
         if path.is_file():
@@ -280,7 +567,8 @@ def main(argv=None):
             scopes = {p.stem: p.stat().st_size for p in sorted(base['repo'].glob('*.md'))} if root else {}
             global_path = base['base'] / 'global.md'
             if global_path.exists(): scopes['global'] = global_path.stat().st_size
-            data = dict(enabled=True, layer=enabled_layer(root), store=None, bridge={'on': False, 'reason': 'remember integration not available'}, scopes=scopes, last_backfill=None)
+            bridge = bridge_state(root)
+            data = dict(enabled=True, layer=enabled_layer(root), store=str(bridge['store']) if bridge['store'] else None, bridge={'on': bridge['on'], 'version': bridge['version'], 'reason': bridge['reason']}, scopes=scopes, last_backfill=None)
             print(json.dumps(data) if a.json else '\n'.join(f'{k}: {v}' for k, v in data.items()))
         elif a.cmd == 'note':
             print(note(root, sys.stdin.read() if a.text == '-' else a.text, a.scope, a.replace, a.author, settings['memory_max_kb']))

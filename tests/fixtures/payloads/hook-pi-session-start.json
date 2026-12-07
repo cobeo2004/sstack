@@ -1,0 +1,5 @@
+{
+  "_source": "defined by defaults/hooks/pi-sstack.ts (pi before_agent_start, once per session: ctx.cwd, ctx.sessionManager.getSessionFile()); not recorded",
+  "cwd": "/repo",
+  "session_file": "/home/transcripts/session.jsonl"
+}

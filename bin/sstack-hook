@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One hook entry for every harness (docs/spec/hooks.md): normalize the harness's JSON payload,
-then post-edit runs the repo's [project] check on each edited file, and session-end hands the
-transcript to sstack-reflect-hook. Bad input never fails the agent's session."""
+then post-edit runs the repo's [project] check on each edited file, session-start prints the
+opt-in memory notes, and session-end hands the transcript to sstack-reflect-hook. Bad input never
+fails the agent's session."""
 import argparse
 import json
 import os
@@ -92,9 +93,24 @@ def session_end(n: dict, p: dict) -> int:
     return 0
 
 
+def session_start(n: dict) -> int:
+    """Print the memory injection for the harness; nothing at all when memory is off or anything fails."""
+    try:
+        import sstack_memory
+        text = sstack_memory.inject(git_root(Path(n["cwd"])), n["harness"])
+    except Exception:  # a start hook must never fail or print noise into the session
+        return 0
+    if text:
+        if n["harness"] == "cursor":  # cursor reads sessionStart stdout as JSON
+            print(json.dumps({"additional_context": text}))
+        else:
+            sys.stdout.write(text)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="sstack-hook")
-    ap.add_argument("event", choices=("post-edit", "session-end"))
+    ap.add_argument("event", choices=("post-edit", "session-start", "session-end"))
     ap.add_argument("--harness", required=True, choices=HARNESSES)
     ap.add_argument("--print-normalized", action="store_true", help="print the normalized payload, exit 0")
     a = ap.parse_args()
@@ -108,6 +124,8 @@ def main() -> int:
     if a.print_normalized:
         print(json.dumps(n))
         return 0
+    if a.event == "session-start":
+        return session_start(n)
     return post_edit(n) if a.event == "post-edit" else session_end(n, p)
 
 

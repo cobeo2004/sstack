@@ -122,7 +122,7 @@ class SkillLint(unittest.TestCase):
         self.assertTrue(trace.exists(), trace)
         self.assertIn("traceability.md", (SKILLS / "work" / "SKILL.md").read_text(encoding="utf-8"))
 
-HOOK_ROWS = ["| post-edit hook |", "| end-of-session hook |"]  # one per sstack hook (docs/spec/hooks.md)
+HOOK_ROWS = ["| post-edit hook |", "| end-of-session hook |", "| session-start hook |"]  # one per sstack hook (docs/spec/hooks.md)
 
 
 class HookRows(unittest.TestCase):
