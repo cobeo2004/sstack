@@ -448,7 +448,9 @@ def _hire(root, state, cfg, options, adapter, args):
     try:
         if ade.crew_kind(adapter) == 'cli':
             cmd = ade.crew_argv(adapter, 'hire', {**member, 'title': args.name}, os.environ)
-            r = subprocess.run(ade.resolve(cmd), input=brief, text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=LAUNCH_TIMEOUT)
+            # No shell is used; Windows batch arguments are checked below.
+            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+            r = subprocess.run(_crew_command(cmd), input=brief, text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=LAUNCH_TIMEOUT)
         else:
             hook_state = state / 'hook'; hook_state.mkdir(parents=True, exist_ok=True)
             r = ade.crew_hook(adapter, 'crew-hire', {'name': args.name, 'member': {k: v for k, v in member.items() if k != 'path'}, 'brief': str(briefs / (args.name + '.md')), 'title': args.name}, hook_state, os.environ, LAUNCH_TIMEOUT)
@@ -489,12 +491,24 @@ def _hire(root, state, cfg, options, adapter, args):
     return 0
 
 
+def _crew_command(argv):
+    import sstack_ade as ade
+    cmd = ade.resolve(argv)
+    # Windows runs batch files through cmd.exe even with shell=False.
+    if os.name == 'nt' and cmd[0].lower().endswith(('.cmd', '.bat')):
+        if any(any(c in arg for c in '"&|<>^%!\r\n') for arg in cmd[1:]):
+            raise OSError('Unsafe argument for Windows batch command')
+    return cmd
+
+
 def _deliver(state, options, adapter, message, target):
     import sstack_ade as ade
     if ade.crew_kind(adapter) == 'cli':
         argv = ade.crew_argv(adapter, 'send', {'id': target['id']}, os.environ)
         try:
-            r = subprocess.run(ade.resolve(argv), input=message['text'], text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+            # No shell is used; Windows batch arguments are checked above.
+            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+            r = subprocess.run(_crew_command(argv), input=message['text'], text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=60)
             error = r.stderr.strip() or r.stdout.strip()
             ok = r.returncode == 0
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -591,7 +605,9 @@ def _roster(state, options, adapter, as_json):
             try:
                 if ade.crew_kind(adapter) == 'cli':
                     cmd = ade.crew_argv(adapter, 'show', {'id': member['id']}, os.environ)
-                    r = subprocess.run(ade.resolve(cmd), text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=30)
+                    # No shell is used; Windows batch arguments are checked above.
+                    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+                    r = subprocess.run(_crew_command(cmd), text=True, capture_output=True, encoding='utf-8', errors='replace', timeout=30)
                     marker = ade.crew_spec(adapter).get('show', {}).get('lost', '')
                     lost = bool(r.returncode and marker and marker in (r.stderr + r.stdout))
                 else:

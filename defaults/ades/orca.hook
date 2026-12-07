@@ -17,7 +17,7 @@ UNSAFE = '"&|<>^%!\r\n'  # cmd.exe re-parses a .cmd's argv; these escape Python'
 
 def via_cmd() -> bool:
     executable = shutil.which("orca") or "orca"
-    return os.name == 'nt' and executable.lower().endswith(('.cmd', '.bat'))
+    return sys.platform == 'win32' and executable.lower().endswith(('.cmd', '.bat'))
 
 
 def safe_title(text: str) -> str:

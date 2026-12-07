@@ -51,7 +51,7 @@ class CrewAdeTests(unittest.TestCase):
             self.assertIn('Experimental', call('probe', {}).stderr)
 
     def test_r21_sync_copies_and_preserves_crew_files(self):
-        import contextlib, io, subprocess, tempfile
+        import contextlib, io, tempfile
         from pathlib import Path
         import sstack_configcli as cli
         from helpers import REPO
@@ -59,12 +59,13 @@ class CrewAdeTests(unittest.TestCase):
             home = Path(td)
             old = home / 'ades' / 't3.toml'
             old.parent.mkdir()
-            old.write_bytes(subprocess.check_output(['git', '-C', str(REPO), 'show', '59efb91:defaults/ades/t3.toml']))
+            original = (REPO / 'defaults/ades/t3.toml').read_bytes() + b'\n# local customization\n'
+            old.write_bytes(original)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(cli.sync(home), 0)
             self.assertNotIn('replace ades/t3.toml', out.getvalue())
-            self.assertEqual(old.read_bytes(), subprocess.check_output(['git', '-C', str(REPO), 'show', '59efb91:defaults/ades/t3.toml']))
+            self.assertEqual(old.read_bytes(), original)
             capability = home / 'ades/crew/t3.toml'
             self.assertTrue(capability.is_file())
             capability.write_text('kind = "none"\n', encoding='utf-8')

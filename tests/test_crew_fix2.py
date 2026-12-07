@@ -114,11 +114,10 @@ class FixRoundTwo(TempEnv):
     def run_hook_as_windows(self, cap, payload, stdout=''):
         hook = str(REPO / 'defaults/ades/orca.hook')
         done = mock.Mock(returncode=0, stdout=stdout, stderr='')
-        native = type(Path())
         with mock.patch.object(sys, 'argv', [hook, cap]), \
              mock.patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))), \
              mock.patch.dict(os.environ, {'SSTACK_HOOK_STATE': str(self.root)}), \
-             mock.patch('os.name', 'nt'), mock.patch('pathlib.Path', native), \
+             mock.patch.object(sys, 'platform', 'win32'), \
              mock.patch('shutil.which', return_value='C:/bin/orca.cmd'), \
              mock.patch('subprocess.run', return_value=done) as run, \
              mock.patch('sys.stderr', new_callable=io.StringIO) as err, \
@@ -154,6 +153,14 @@ class FixRoundTwo(TempEnv):
         self.assertEqual(code, 2)
         self.assertIn('Unsafe text', err)
         run.assert_not_called()
+
+    def test_crew_batch_command_rejects_shell_metacharacters(self):
+        import sstack_ade as ade
+        with mock.patch.object(ade, 'resolve', side_effect=lambda argv: argv), mock.patch.object(os, 'name', 'nt'):
+            self.assertEqual(crew._crew_command(['agent.cmd', 'safe-id']), ['agent.cmd', 'safe-id'])
+            with self.assertRaisesRegex(OSError, 'Unsafe argument'):
+                crew._crew_command(['agent.cmd', 'id & calc'])
+            self.assertEqual(crew._crew_command(['agent.exe', 'id & calc']), ['agent.exe', 'id & calc'])
 
     def test_resend_ignores_log_line_without_id_and_hire_shows_cli_stderr(self):
         e = self.env()
