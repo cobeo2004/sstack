@@ -41,6 +41,14 @@ if name == "t3" and args[:2] == ["thread", "start"] and "--json" in args:
 if name == "t3" and args[:2] == ["thread", "send"]:
     sys.stdin.read()
     sys.exit(int(os.environ.get("FAKE_T3_SEND_EXIT", "0")))
+if name == "t3" and os.environ.get("FAKE_T3_DIR") and args[:2] in (["thread", "list"], ["thread", "show"]):
+    # backfill's T3 adapter: canned `thread list --json` / `thread show <id> --messages N --json`
+    f = Path(os.environ["FAKE_T3_DIR"]) / ("list.json" if args[1] == "list" else f"show-{args[2]}.json")
+    if not f.is_file():
+        print(f"Thread {args[2]} is no longer available.", file=sys.stderr)
+        sys.exit(1)
+    print(f.read_text(encoding="utf-8"))
+    sys.exit(0)
 if name == "t3" and args[:2] == ["thread", "show"]:
     if args[2] in os.environ.get("FAKE_T3_GONE", "").split(","):
         print(f"Thread {args[2]} is no longer available.", file=sys.stderr)

@@ -12,6 +12,7 @@ import tempfile
 import time
 import tomllib
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -247,16 +248,21 @@ class RememberLock:
         self.release()
 
 
-def remember_today():
-    """Today in REMEMBER_TZ when it names a zone, else local: the day remember's live writer uses."""
+def remember_now():
+    """Now in REMEMBER_TZ when it names a zone, else local: the clock remember's live writer uses."""
     tz = os.environ.get('REMEMBER_TZ')
     if tz:
         try:
             from zoneinfo import ZoneInfo
-            return datetime.now(ZoneInfo(tz)).date().isoformat()
+            return datetime.now(ZoneInfo(tz))
         except Exception:
             pass
-    return datetime.now().astimezone().date().isoformat()
+    return datetime.now().astimezone()
+
+
+def remember_today():
+    """Today in REMEMBER_TZ when it names a zone, else local: the day remember's live writer uses."""
+    return remember_now().date().isoformat()
 
 
 def staging_append(store, day, text, timeout=None):
@@ -270,6 +276,48 @@ def staging_append(store, day, text, timeout=None):
         with path.open('a', encoding='utf-8', newline='') as f:
             f.write(sep + text.rstrip('\n') + '\n')
     return path
+
+
+# Secret scrub (R14, A7). The first 15 rules are gitleaks' (config/gitleaks.toml, MIT, Copyright (c) 2019
+# Zachary Rice; notice in docs/THIRD_PARTY.md), translated from RE2: a leading `(?i)` becomes a scoped
+# `(?i:…)` and every rule runs with re.ASCII. The last 3 are sstack's own. When a rule has a group, only
+# group 1 (the secret) is replaced; otherwise the whole match is.
+_END = r'''(?:[\x60'"\s;]|\\[nr]|$)'''
+SCRUB_RULES = [(name, re.compile(rx, re.ASCII | re.M)) for name, rx in (
+    ('private-key', r'(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----)'),
+    ('jwt', r'\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9\/\\_-]{17,}\.(?:[a-zA-Z0-9\/\\_-]{10,}={0,2})?)' + _END),
+    ('aws-access-token', r'\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b'),
+    ('github-pat', r'ghp_[0-9a-zA-Z]{36}'),
+    ('github-fine-grained-pat', r'github_pat_\w{82}'),
+    ('github-oauth', r'gho_[0-9a-zA-Z]{36}'),
+    ('gitlab-pat', r'glpat-[\w-]{20}'),
+    ('slack-bot-token', r'xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*'),
+    ('slack-webhook-url', r'(?:https?://)?hooks.slack.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}'),
+    ('stripe-access-token', r'\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})' + _END),
+    ('anthropic-api-key', r'\b(sk-ant-api03-[a-zA-Z0-9_\-]{93}AA)' + _END),
+    ('openai-api-key', r'\b(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ'
+                       r'(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})' + _END),
+    ('gcp-api-key', r'\b(AIza[\w-]{35})' + _END),
+    ('npm-access-token', r'(?i:\b(npm_[a-z0-9]{36})' + _END + ')'),
+    ('huggingface-access-token', r'\b(hf_(?i:[a-z]{34}))' + _END),
+    ('env-secret', r'^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D)[A-Za-z0-9_]*'
+                   r'[ \t]*=[ \t]*(\S+)'),
+    ('url-password', r'://[^/\s:@]+:([^/\s@]+)@'),
+    ('bearer-token', r'(?i:authorization)[ \t]*:[ \t]*(?i:bearer)[ \t]+(\S+)'),
+)]
+
+
+def scrub(text):
+    """(text with every secret replaced by [REDACTED:<rule>], {rule: count})."""
+    counts = {}
+    for name, rx in SCRUB_RULES:
+        def sub(m, name=name):
+            counts[name] = counts.get(name, 0) + 1
+            if rx.groups and m.group(1) is not None:
+                return m.group(0)[:m.start(1) - m.start()] + f'[REDACTED:{name}]' + m.group(0)[m.end(1) - m.start():]
+            return f'[REDACTED:{name}]'
+        text = rx.sub(sub, text)
+    return text, counts
 
 
 def paths(root):
@@ -535,6 +583,580 @@ def promote(root, ident, page, scope='repo', create=False, summary=None, yes=Fal
             raise
 
 
+# ---- transcript adapters (R11, A11) --------------------------------------------------------------
+
+SOURCES = ('t3', 'claude', 'codex', 'cursor', 'pi')
+T3_MESSAGES = 100000  # `thread show --messages N`: large enough for the whole thread
+
+
+@dataclass
+class Session:
+    source: str
+    id: str
+    cwd: str | None
+    day: str
+    messages: list = field(default_factory=list)  # [(role, text)], user/assistant only
+    marker: str = ''
+
+
+def message_marker(messages):
+    """`<count>:<sha256(last text)[:12]>`: how far a source has been read, for the ledger."""
+    last = messages[-1][1] if messages else ''
+    return f'{len(messages)}:' + hashlib.sha256(last.encode('utf-8')).hexdigest()[:12]
+
+
+def _day(stamp, fallback):
+    """Local date of an ISO-8601 string or epoch milliseconds; `fallback` when neither parses."""
+    try:
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+            return datetime.fromtimestamp(stamp / 1000).astimezone().date().isoformat()
+        if isinstance(stamp, str) and stamp:
+            return datetime.fromisoformat(stamp.replace('Z', '+00:00')).astimezone().date().isoformat()
+    except (ValueError, OverflowError, OSError):
+        pass
+    return fallback
+
+
+def _mtime_day(path):
+    return datetime.fromtimestamp(Path(path).stat().st_mtime).astimezone().date().isoformat()
+
+
+def _text(content):
+    """The plain text of a message's content: a string, or the text blocks of a block list."""
+    if isinstance(content, str): return content.strip()
+    if isinstance(content, list):
+        return '\n'.join(b['text'].strip() for b in content if isinstance(b, dict) and isinstance(b.get('text'), str)
+                         and b.get('type') in ('text', 'input_text', 'output_text') and b['text'].strip())
+    return ''
+
+
+def _jsonl(path):
+    """[(line number, dict)] from a JSONL file. Bad lines (a half-written last line) are skipped; a file
+    with no JSON object at all is an unknown format."""
+    rows = []
+    with open(path, encoding='utf-8') as f:
+        for n, line in enumerate(f, 1):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict): rows.append((n, obj))
+    if not rows: raise ValueError('unknown format')
+    return rows
+
+
+def _first(path, pick, limit=50):
+    """The first non-None pick(obj) in a JSONL file's first `limit` lines (cheap repo matching)."""
+    with open(path, encoding='utf-8') as f:
+        for n, line in enumerate(f):
+            if n >= limit: break
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            value = pick(obj) if isinstance(obj, dict) else None
+            if value: return value
+    return None
+
+
+def parse_claude(path):
+    rows = _jsonl(path)
+    if not any(o.get('type') in ('user', 'assistant', 'summary', 'system') or 'sessionId' in o for _, o in rows):
+        raise ValueError('unknown format')
+    fallback = _mtime_day(path)
+    cwd = next((o['cwd'] for _, o in rows if isinstance(o.get('cwd'), str)), None)
+    ident = next((o['sessionId'] for _, o in rows if isinstance(o.get('sessionId'), str)), Path(path).stem)
+    out = []
+    for n, o in rows:
+        m = o.get('message')
+        if o.get('type') not in ('user', 'assistant') or o.get('isMeta') or not isinstance(m, dict): continue
+        text = _text(m.get('content'))
+        if text and m.get('role') in ('user', 'assistant'):
+            out.append((n, m['role'], text, _day(o.get('timestamp'), fallback)))
+    return cwd, ident, out
+
+
+CODEX_CONTEXT = ('<environment_context>', '<user_instructions>', '<permissions instructions>')
+
+
+def parse_codex(path):
+    rows = _jsonl(path)
+    meta = next((o.get('payload') for _, o in rows if o.get('type') == 'session_meta'), None)
+    if not isinstance(meta, dict): raise ValueError('unknown format')
+    fallback = _mtime_day(path)
+    out = []
+    for n, o in rows:
+        p = o.get('payload')
+        if o.get('type') != 'response_item' or not isinstance(p, dict) or p.get('type') != 'message': continue
+        text = _text(p.get('content'))
+        if p.get('role') in ('user', 'assistant') and text and not text.startswith(CODEX_CONTEXT):
+            out.append((n, p['role'], text, _day(o.get('timestamp'), fallback)))
+    return meta.get('cwd'), str(meta.get('id') or meta.get('session_id') or Path(path).stem), out
+
+
+def parse_cursor(path):
+    rows = _jsonl(path)
+    if not any('role' in o for _, o in rows): raise ValueError('unknown format')
+    day = _mtime_day(path)  # cursor transcripts carry no timestamps
+    out = []
+    for n, o in rows:
+        m = o.get('message')
+        text = _text(m.get('content') if isinstance(m, dict) else None)
+        if o.get('role') in ('user', 'assistant') and text: out.append((n, o['role'], text, day))
+    return None, Path(path).stem, out
+
+
+def parse_pi(path):
+    """pi session v3: a `session` header, then entries linked by parentId. Only the active branch
+    counts: the chain from the last entry back to the root."""
+    rows = _jsonl(path)
+    head = rows[0][1]
+    if head.get('type') != 'session': raise ValueError('unknown format')
+    fallback = _mtime_day(path)
+    entries = {o['id']: (n, o) for n, o in rows[1:] if isinstance(o.get('id'), str)}
+    leaf = next((o['id'] for _, o in reversed(rows[1:]) if isinstance(o.get('id'), str)), None)
+    chain, seen = [], set()
+    while leaf in entries and leaf not in seen:
+        seen.add(leaf)
+        chain.append(entries[leaf])
+        leaf = entries[leaf][1].get('parentId')
+    out = []
+    for n, o in reversed(chain):
+        m = o.get('message')
+        if o.get('type') != 'message' or not isinstance(m, dict) or m.get('role') not in ('user', 'assistant'): continue
+        text = _text(m.get('content'))
+        if text: out.append((n, m['role'], text, _day(o.get('timestamp') or m.get('timestamp'), fallback)))
+    return head.get('cwd'), str(head.get('id') or Path(path).stem), out
+
+
+PARSERS = {'claude': parse_claude, 'codex': parse_codex, 'cursor': parse_cursor, 'pi': parse_pi}
+
+
+def transcript_messages(harness, path):
+    """[(line number, role, text, day)] of one transcript file, read by the harness's adapter."""
+    return PARSERS[harness](path)[2]
+
+
+def _checkouts(primary):
+    """The primary checkout and its worktrees, as `git worktree list` knows them."""
+    try:
+        r = subprocess.run(['git', '-C', str(primary), 'worktree', 'list', '--porcelain'], capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=10, stdin=subprocess.DEVNULL)
+        found = [Path(line[9:]) for line in r.stdout.splitlines() if line.startswith('worktree ')]
+    except (OSError, subprocess.SubprocessError):
+        found = []
+    return [primary] + [p for p in found if p != primary]
+
+
+def _matcher(root):
+    """cwd → True when it is this repo: same primary checkout (worktrees included), or, for a cwd
+    that is gone, one of the checkouts git still lists, or a path inside the primary."""
+    primary = crew._primary(root)
+    known = [str(p) for p in _checkouts(primary)]
+    cache = {}
+
+    def match(cwd):
+        if not isinstance(cwd, str) or not cwd: return False
+        if cwd not in cache:
+            path = Path(cwd)
+            try:
+                if path.is_dir():
+                    cache[cwd] = crew._primary(path) == primary
+                else:
+                    cache[cwd] = cwd in known or path.is_relative_to(primary)
+            except (config.ConfigError, OSError):
+                cache[cwd] = False
+        return cache[cwd]
+    return match
+
+
+def cursor_slug(path):
+    """Cursor's project folder name for a checkout: runs of non-alphanumerics become one `-`."""
+    return re.sub(r'[^A-Za-z0-9]+', '-', str(path)).strip('-')
+
+
+def _session(source, ident, cwd, rows, since):
+    rows = [r for r in rows if since is None or r[3] >= since]
+    if not rows: return None
+    messages = [(role, text) for _, role, text, _ in rows]
+    return Session(source, ident, cwd, max(r[3] for r in rows), messages, message_marker(messages))
+
+
+def _t3_cli():
+    path = os.environ.get('T3CODE_CLI_PATH') or shutil.which('t3') or str(Path.home() / '.t3' / 'bin' / 't3')
+    return path if Path(path).is_file() else None
+
+
+def _t3_json(cli, *args):
+    r = subprocess.run([cli, *args, '--json'], capture_output=True, text=True, encoding='utf-8', errors='replace',
+                       timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode: raise ValueError((r.stderr.strip() or f'exit {r.returncode}').splitlines()[-1])
+    return json.loads(r.stdout)
+
+
+def _t3_sessions(root, since, thread, skipped):
+    cli = _t3_cli()
+    if cli is None:
+        skipped.append(('t3', 't3 CLI not found'))
+        return []
+    try:
+        threads = [{'threadId': thread}] if thread else _t3_json(cli, 'thread', 'list', '--project', str(crew._primary(root)))
+        if not isinstance(threads, list): raise ValueError('unknown format')
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        skipped.append(('t3 thread list', str(e)))
+        return []
+    out = []
+    for item in threads:
+        ident = item.get('threadId') if isinstance(item, dict) else None
+        if not isinstance(ident, str): continue
+        if since and not thread and _day(item.get('updatedAt'), since) < since: continue
+        try:
+            data = _t3_json(cli, 'thread', 'show', ident, '--messages', str(T3_MESSAGES))
+            info, messages = data.get('thread') or {}, data.get('messages')
+            if not isinstance(messages, list): raise ValueError('unknown format')
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as e:
+            skipped.append((f't3 thread {ident}', str(e)))
+            continue
+        day = _day(info.get('updatedAt') or item.get('updatedAt'), datetime.now().astimezone().date().isoformat())
+        rows = [(i, m['role'], m['text'].strip(), day) for i, m in enumerate(messages, 1)
+                if isinstance(m, dict) and m.get('role') in ('user', 'assistant') and isinstance(m.get('text'), str)
+                and m['text'].strip()]
+        session = _session('t3', ident, info.get('worktreePath'), rows, since)
+        if session: out.append(session)
+    return out
+
+
+def sessions(root, sources=SOURCES, since=None, thread=None):
+    """([Session], [(path, reason)]) for this repo from each source's transcripts. `since` is an ISO
+    date (messages before it are dropped); `thread` keeps one session id. An unreadable or unknown
+    file is reported in the skipped list, never raised."""
+    home, match, primary = Path.home(), _matcher(root), crew._primary(root)
+    out, skipped = [], []
+    files = []
+    if 'claude' in sources:
+        files += [('claude', p) for p in sorted((home / '.claude' / 'projects').glob('*/*.jsonl'))]
+    if 'codex' in sources:
+        files += [('codex', p) for p in sorted((home / '.codex' / 'sessions').rglob('rollout-*.jsonl'))]
+    if 'pi' in sources:
+        files += [('pi', p) for p in sorted((home / '.pi' / 'agent' / 'sessions').glob('*/*.jsonl'))]
+    if 'cursor' in sources:
+        for checkout in _checkouts(primary):
+            folder = home / '.cursor' / 'projects' / cursor_slug(checkout) / 'agent-transcripts'
+            if folder.is_dir():
+                files += [('cursor', p) for p in sorted(folder.rglob('*')) if p.is_file()]
+    pick = {'claude': lambda o: o.get('cwd'),
+            'codex': lambda o: o.get('type') == 'session_meta' and isinstance(o.get('payload'), dict) and o['payload'].get('cwd'),
+            'pi': lambda o: o.get('type') == 'session' and o.get('cwd')}
+    for source, path in files:
+        try:
+            if path.suffix != '.jsonl': raise ValueError('unknown format')
+            if since and _mtime_day(path) < since: continue
+            if source in pick:
+                cwd = _first(path, pick[source])
+                if cwd is not None and not match(cwd): continue
+            cwd, ident, rows = PARSERS[source](path)
+            if source != 'cursor' and not match(cwd): continue
+        except (OSError, UnicodeDecodeError) as e:
+            skipped.append((str(path), f'unreadable: {e.__class__.__name__}'))
+            continue
+        except ValueError as e:
+            skipped.append((str(path), str(e)))
+            continue
+        if thread and ident != thread: continue
+        session = _session(source, ident, cwd, rows, since)
+        if session: out.append(session)
+    if 't3' in sources:
+        out += _t3_sessions(root, since, thread, skipped)
+    return out, skipped
+
+
+# ---- session-end bridge (R6, A6): pi/Cursor sessions into remember's staging file --------------
+
+BRIDGE_HARNESSES = ('pi', 'cursor')
+_popen = subprocess.Popen  # test seam: patching subprocess.Popen itself would break every git call
+BRIDGE_GUARD = {'SSTACK_MEMORY_BRIDGE': '1', 'SSTACK_REFLECT': '1', 'REMEMBER_NESTED_SUMMARIZER': '1'}
+BIN = Path(__file__).resolve().parent.parent / 'bin' / 'sstack-memory'
+SUMMARY = re.compile(r'^SUMMARY:[ \t]*(.*)', re.M | re.S)
+PANEL_OK = re.compile(r': exit 0 → (.+)$', re.M)  # sstack_dispatch's panel index line
+BRIDGE_BRIEF = """# sstack memory bridge
+
+Summarize one {harness} coding session for this project's session memory. The session's messages,
+with secrets already redacted, are in {transcript}.
+
+Write 2-5 plain sentences: what was worked on, the decisions made, and what is left in progress,
+naming files where they matter. Never repeat a secret or a `[REDACTED:…]` marker, and start no line
+with `#`. Put the summary after a line that starts with `SUMMARY:` (it may start on that line).
+Change nothing in the repo.
+"""
+
+
+def bridge_log(root, message, echo=True):
+    """One line in <memory>/<repo>/bridge.log (and stderr): why the bridge did or skipped something."""
+    line = f"{datetime.now().astimezone().isoformat(timespec='seconds')} {message}"
+    if echo: print(f'sstack memory bridge: {message}', file=sys.stderr)
+    try:
+        path = paths(root)['repo'] / 'bridge.log'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as f: f.write(line + '\n')
+    except OSError:
+        pass
+
+
+def _bridge_ready(n):
+    """(root, bridge state) when the bridge should run for this normalized hook payload, else None
+    (after logging the reason, except when memory is off: then it does nothing at all)."""
+    if n.get('harness') not in BRIDGE_HARNESSES or os.environ.get('SSTACK_MEMORY_BRIDGE'): return None
+    root = config.git_root(Path(n.get('cwd') or os.getcwd()))
+    if root is None: return None
+    try:
+        if not config.memory(config.load(root))['enabled']: return None
+    except (config.ConfigError, tomllib.TOMLDecodeError):
+        return None
+    state = bridge_state(root)
+    if not state['on']:
+        bridge_log(root, f"skipped: bridge off ({state['reason']})")
+        return None
+    transcript = n.get('transcript')
+    if not transcript or not Path(transcript).is_file():
+        bridge_log(root, 'skipped: no transcript')
+        return None
+    return root, state
+
+
+def bridge_spawn(n):
+    """The hook-side half: quick checks here, then the summarizer runs detached so the harness's
+    exit never waits on a model call."""
+    if _bridge_ready(n) is None: return 0
+    from sstack_ade import NEW_GROUP
+    payload = {k: n.get(k) for k in ('harness', 'cwd', 'transcript', 'session_id')}
+    proc = _popen([sys.executable, str(BIN), 'bridge', '--foreground'], stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
+                            errors='replace', **NEW_GROUP)
+    proc.stdin.write(json.dumps(payload))
+    proc.stdin.close()
+    return 0
+
+
+def _offsets(root):
+    try:
+        data = json.loads((paths(root)['repo'] / 'bridge.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _branch(cwd):
+    """The checkout's branch (unborn ones too), else the short commit when detached, else HEAD."""
+    for args in (['symbolic-ref', '--quiet', '--short', 'HEAD'], ['rev-parse', '--short', 'HEAD']):
+        try:
+            r = subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, encoding='utf-8',
+                               errors='replace', timeout=10, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            break
+        name = re.sub(r'\s+', ' ', r.stdout).strip() if r.returncode == 0 else ''
+        if name: return name
+    return 'HEAD'
+
+
+def report_summary(report):
+    """The text after `SUMMARY:` in a scout report (a panel's first exit-0 member's report), with
+    lines that would read as a new remember or sstack entry header dropped; None when there is none."""
+    text = Path(report).read_text(encoding='utf-8')
+    if text.startswith('# scout panel'):
+        members = [Path(p) for p in PANEL_OK.findall(text)]
+        text = next((p.read_text(encoding='utf-8') for p in members if p.is_file()), '')
+    m = SUMMARY.search(text)
+    if not m: return None
+    lines = [l.rstrip() for l in m.group(1).strip().splitlines()
+             if not REMEMBER_HEADER.match(l) and not COLLISION.match(l) and not l.startswith('#')]
+    summary = scrub('\n'.join(lines).strip())[0]
+    return summary or None
+
+
+def _run_dir(root):
+    base = root / '.sstack' / 'runs' / 'memory'
+    base.mkdir(parents=True, exist_ok=True)
+    stem, n = time.strftime('%Y%m%d-%H%M%S'), 1
+    while True:
+        path = base / (stem if n == 1 else f'{stem}-{n}')
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            n += 1
+
+
+def bridge_run(n):
+    """The detached half: summarize the transcript's new messages with a headless scout and append
+    one `## HH:MM | <branch>` entry to remember's today-<d>.md. The offset is saved only after the
+    append, so any failure leaves the messages for the next session end. Returns 0, or 2 when the
+    dispatch or the staging append failed."""
+    ready = _bridge_ready(n)
+    if ready is None: return 0
+    root, state = ready
+    transcript = Path(n['transcript'])
+    key = str(transcript.resolve())
+    with locked(root):
+        start = _offsets(root).get(key, 0)
+    try:
+        rows = transcript_messages(n['harness'], transcript)
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        bridge_log(root, f'skipped: transcript unreadable ({e})')
+        return 0
+    start = start if isinstance(start, int) and start <= (rows[-1][0] if rows else 0) else 0  # a shorter file: read it whole
+    new = [r for r in rows if r[0] > start]
+    if not new:
+        bridge_log(root, 'skipped: nothing new', echo=False)
+        return 0
+    text = scrub('\n\n'.join(f'{role}: {body}' for _, role, body, _ in new))[0]
+    run = _run_dir(root)
+    (run / 'transcript.txt').write_text(text + '\n', encoding='utf-8')
+    brief, report = run / 'brief.md', run / 'report.md'
+    brief.write_text(BRIDGE_BRIEF.format(harness=n['harness'], transcript=run / 'transcript.txt'), encoding='utf-8')
+    saved = {k: os.environ.get(k) for k in BRIDGE_GUARD}
+    old_cwd = os.getcwd()
+    os.environ.update(BRIDGE_GUARD)  # the scout's own session end must not bridge, reflect or save remember
+    try:
+        import sstack_dispatch
+        os.chdir(root)
+        code = sstack_dispatch.main(['scout', '--brief', str(brief), '--report', str(report),
+                                     '--title', 'sstack memory bridge', '--via', 'headless'])
+    except Exception as e:  # a crashed dispatch is a failed dispatch: keep the offset
+        code = f'{e.__class__.__name__}: {e}'
+    finally:
+        os.chdir(old_cwd)
+        for k, v in saved.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    summary = report_summary(report) if code == 0 and report.is_file() else None
+    if summary is None:
+        bridge_log(root, f'dispatch failed or gave no SUMMARY (exit {code}); offset kept', echo=False)
+        return 2
+    day = remember_today()
+    entry = f"## {remember_now().strftime('%H:%M')} | {_branch(n.get('cwd') or root)}\n{summary}"
+    try:
+        staging_append(state['store'], day, entry)
+    except OSError as e:
+        bridge_log(root, f'staging append failed ({e}); offset kept', echo=False)
+        return 2
+    with locked(root):
+        offsets = _offsets(root)
+        offsets[key] = max(new[-1][0], offsets.get(key, 0) if isinstance(offsets.get(key), int) else 0)
+        _atomic_write(paths(root)['repo'] / 'bridge.json', json.dumps(offsets, indent=1, sort_keys=True) + '\n')
+    bridge_log(root, f'appended {len(new)} messages to today-{day}.md', echo=False)
+    return 0
+
+
+# ---- init (R17, A1) and the doctor check (R16) ---------------------------------------------------
+
+HOOK = Path(__file__).resolve().parent.parent / 'bin' / 'sstack-hook'
+REMEMBER_HINT = 'install the remember plugin (remember@claude-plugins-official) for session memory on Claude/Codex'
+HARNESS_MARKS = {'claude': ('.claude', 'claude'), 'codex': ('.codex', 'codex'), 'pi': ('.pi', 'pi'),
+                 'cursor': ('.cursor', 'cursor-agent')}
+SNIPPETS = {  # printed by `init`, not by sstack-install (A1); keep in step with skills/sstack/harness-notes/
+    'claude': f"""claude: add to ~/.claude/settings.json under "hooks":
+  "SessionStart": [{{"hooks": [{{"type": "command", "command": "{HOOK} session-start --harness claude"}}]}}]""",
+    'codex': f"""codex: add to ~/.codex/hooks.json under "hooks" (needs hooks = true under [features] in ~/.codex/config.toml):
+  "SessionStart": [{{"hooks": [{{"type": "command", "command": "{HOOK} session-start --harness codex"}}]}}]""",
+    'pi': 'pi: already in the extension (defaults/hooks/pi-sstack.ts runs session-start before the first prompt)',
+    'cursor': 'cursor: not wired (see skills/sstack/harness-notes/cursor.md); the sstack start step runs '
+              'sstack-memory show --harness cursor',
+}
+
+
+def harnesses_found():
+    """Harnesses this machine has: a config dir in HOME or the CLI on PATH."""
+    return [h for h, (folder, cli) in HARNESS_MARKS.items() if (Path.home() / folder).is_dir() or shutil.which(cli)]
+
+
+def init(root, layer='local'):
+    """Turn memory on in one config layer (never touching an existing [memory] table), then report
+    remember and print the session-start snippet for each harness found. Returns the printed lines."""
+    layers = dict(config.layers(root))
+    if layer not in layers: raise config.ConfigError(f'--{layer} needs a git repo')
+    path = layers[layer] / 'config.toml'
+    text = path.read_text(encoding='utf-8') if path.is_file() else ''
+    out = []
+    if 'memory' in tomllib.loads(text):
+        out.append(f'{path}: [memory] already set; left unchanged')
+    else:
+        sep = '' if not text else ('\n' if text.endswith('\n') else '\n\n')
+        _atomic_write(path, text + sep + '[memory]\nenabled = true\n')
+        out.append(f'{path}: wrote [memory] enabled = true')
+    if layer == 'repo' and not config.trusted(root):
+        out.append(f'note: the repo layer counts only for repos listed in {config.home_dir() / "repos.txt"}')
+    install = remember_install()
+    if install is None:
+        out.append(f'remember: not installed; {REMEMBER_HINT}')
+    else:
+        out.append(f"remember: {install['version'] or 'version unknown'} at {install['path']}")
+        state = bridge_state(root)
+        out.append(f"bridge: on (store {state['store']})" if state['on'] else f"bridge: off ({state['reason']})")
+    found = harnesses_found()
+    out.append('session-start hooks:' if found else 'session-start hooks: no harness found')
+    out += [SNIPPETS[h] for h in found]
+    return out
+
+
+def remember_start_hook(install):
+    """True when a Claude or Codex session start will run remember (and so consolidate staging)."""
+    if install is None: return False
+    try:
+        settings = json.loads((Path.home() / '.claude' / 'settings.json').read_text(encoding='utf-8'))
+        claude = (install['path'] / 'hooks' / 'hooks.json').is_file() and settings.get('enabledPlugins', {}).get(REMEMBER_PLUGIN) is True
+    except (OSError, ValueError, AttributeError):
+        claude = False
+    try:
+        codex = 'remember' in (Path.home() / '.codex' / 'hooks.json').read_text(encoding='utf-8')
+    except OSError:
+        codex = False
+    return claude or codex
+
+
+def waiting_staging(path):
+    """remember staging files a consolidation would pick up: past today-<d>.md files, not .done.md."""
+    today = f'today-{remember_today()}.md'
+    return sorted(p for p in Path(path).glob('today-*.md') if not p.name.endswith('.done.md') and p.name != today)
+
+
+def doctor_check(root):
+    """(detail, [warnings]) for sstack-doctor's `memory` check. A bad [memory] raises ConfigError."""
+    cfg = config.load(root)
+    options = config.memory(cfg)
+    warnings = []
+    repo_dir = dict(config.layers(root)).get('repo')
+    if repo_dir and (path := repo_dir / 'config.toml').is_file():
+        if 'memory' in config._read(path) and not config.trusted(root):
+            warnings.append(f'ignored: {path} [memory]; add the repo to {config.home_dir() / "repos.txt"}')
+    if not options['enabled']:
+        return 'off', warnings
+    install = remember_install()
+    state = bridge_state(root)
+    if install is None:
+        warnings.append(f'remember not installed: {REMEMBER_HINT}')
+    elif not state['on']:
+        warnings.append(f"bridge off: {state['reason']}")
+    store_path = state['store']
+    if store_path is None and install is not None and root is not None:
+        try:
+            store_path = store(root)[0]
+        except config.ConfigError:
+            store_path = None
+    if store_path is not None and (waiting := waiting_staging(store_path)) and not remember_start_hook(install):
+        warnings.append(f'{len(waiting)} remember staging file(s) wait in {store_path}, but no Claude/Codex '
+                        'SessionStart hook for remember is installed, so consolidation will not run')
+    kb = lambda n: f'{n / 1024:.1f}'
+    notes = len(inject(root, 'claude').encode('utf-8'))
+    remember = sum(len(b.encode('utf-8')) for b in remember_files(state['store'])) if state['on'] else 0
+    lessons_bytes = sum(len(item.line().encode('utf-8')) + 1 for scope in ('repo', 'global')
+                        for item in lessons.accepted(lessons.lessons_path(scope, root)) if root or scope == 'global')
+    version = (install['version'] or 'version unknown') if install else 'absent'
+    bridge = 'on' if state['on'] else f"off: {state['reason']}"
+    detail = (f'on ({enabled_layer(root)}); remember {version}; store {state["store"] or "none"}; bridge {bridge}; '
+              f'inject KB notes={kb(notes)} remember={kb(remember)} lessons={kb(lessons_bytes)}')
+    return detail, warnings
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -548,14 +1170,27 @@ def _parser():
     n = sub.add_parser('note'); n.add_argument('text'); n.add_argument('--scope', default='project'); n.add_argument('--replace', action='store_true'); n.add_argument('--as', dest='author')
     s = sub.add_parser('show'); s.add_argument('--scope', action='append', dest='scopes'); s.add_argument('--max-kb', type=int); s.add_argument('--harness', choices=('claude', 'codex', 'cursor', 'pi'))
     r = sub.add_parser('recall'); r.add_argument('terms', nargs='+'); r.add_argument('--source'); r.add_argument('--json', action='store_true')
+    i = sub.add_parser('init'); g = i.add_mutually_exclusive_group()
+    for flag in ('local', 'repo', 'home'): g.add_argument('--' + flag, dest='layer', action='store_const', const=flag)
+    b = sub.add_parser('bridge'); b.add_argument('--foreground', action='store_true')
     p = sub.add_parser('promote'); p.add_argument('id'); p.add_argument('--page', required=True); p.add_argument('--wiki', choices=('repo', 'global'), default='repo'); p.add_argument('--create', action='store_true'); p.add_argument('--summary'); p.add_argument('--yes', action='store_true')
     return parser
 
 
 def main(argv=None):
     a = _parser().parse_args(argv)
+    if a.cmd == 'bridge':  # internal: the hook's payload on stdin; never fails the session
+        try:
+            payload = json.loads(sys.stdin.read() or '{}')
+        except ValueError:
+            return 0
+        if not isinstance(payload, dict): return 0
+        return bridge_run(payload) if a.foreground else bridge_spawn(payload)
     root = config.git_root(Path.cwd())
     try:
+        if a.cmd == 'init':  # runs while memory is off: it is how memory gets turned on
+            print('\n'.join(init(root, a.layer or 'local')))
+            return 0
         settings = config.memory(config.load(root))
         if not settings['enabled']:
             print('memory off: set [memory] enabled = true')

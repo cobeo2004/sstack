@@ -383,8 +383,18 @@ def _crew(root):
     live = sum(m.get('status') == 'live' for n, m in crew.read_roster(crew.state_dir(root)).get('members', {}).items() if n != 'captain') if root else 0
     return f"on ({crew._enabled_layer(root)}), start {options['start']}, ade {adapter['name']}, {live} live members"
 
+def _memory(root):
+    """`[memory]` resolves; with memory on, remember's state, the bridge and the injected KB (docs/spec/memory.md)."""
+    import sstack_memory
+    detail, warnings = sstack_memory.doctor_check(root)
+    if warnings:
+        raise Warn(f"{detail}; " + "; ".join(warnings))
+    return detail
+
+
 CHECKS = [("profile", _profile), ("config loads", _loads), ("no legacy files", _legacy), ("roles resolve", _roles), ("tiers", _tiers),
           ("stage variants", _variants), ("workflow", _workflow), ("overnight", _overnight), ("unattended", _unattended), ("crew", _crew),
+          ("memory", _memory),
           ("harness CLIs", _clis), ("active ADE", _ade), ("session harness", _session), ("hooks executable", _hooks),
           ("entry pointers", _pointers),
           ("skills resolve", _skills)]

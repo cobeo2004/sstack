@@ -2,7 +2,7 @@
 
 ## Interface and storage
 
-The note, show, recall and promote commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`) and the `session-start` hook are implemented. Init, the session-end bridge and backfill are planned.
+The note, show, recall, promote and init commands, remember interop (detection, version guard, store resolution, `RememberLock`, `staging_append`), the `session-start` hook, the pi/Cursor session-end bridge, the secret scrub and the backfill source adapters are implemented. The backfill command (dry run, `--yes`, `--ingest`) is planned.
 
 **CLI** `sstack-memory <cmd>`. Exit codes: 0 ok · 1 usage/config (argparse `error()` is overridden to exit 1,
 because argparse's default is 2) · 2 an external write failed (lock timeout, rename failed, dispatch failed
@@ -119,7 +119,94 @@ on, each as a `### remember <file>` block, in remember's order (`identity.md`, `
 files (one `git ls-files` in the store; if git can't be run, all are skipped). Everything shares one budget;
 the first item that doesn't fit and all after it become the pointer line.
 
-## Backfill (planned)
+## Init
+
+`sstack-memory init [--local|--repo|--home]` (default `--local`; `--local`/`--repo` need a git repo, else
+exit 1) runs while memory is off. It reads that layer's `config.toml`: when it has a `[memory]` table it
+prints `<path>: [memory] already set; left unchanged` and writes nothing; otherwise it appends
+`[memory]\nenabled = true\n` (after one blank line when the file has content) with `_atomic_write` and prints
+`<path>: wrote [memory] enabled = true`. `--repo` on an untrusted repo adds a note that the repo layer
+counts only for repos in `repos.txt`. Then:
+
+- `remember: not installed; install the remember plugin (remember@claude-plugins-official) for session
+  memory on Claude/Codex`, or `remember: <version> at <path>` and `bridge: on (store <path>)` /
+  `bridge: off (<reason>)`;
+- `session-start hooks:` and one `SNIPPETS` entry per harness found (a `~/.claude`, `~/.codex`, `~/.pi`
+  or `~/.cursor` dir, or `claude`/`codex`/`pi`/`cursor-agent` on `PATH`), or
+  `session-start hooks: no harness found`. claude: the `SessionStart` JSON for `~/.claude/settings.json`;
+  codex: the same for `~/.codex/hooks.json`; pi: already in the extension; cursor: not wired, the sstack
+  start step runs `sstack-memory show --harness cursor`.
+
+`bin/sstack-install` prints none of these (A1). Running `init` twice is safe.
+
+## Session-end bridge
+
+`sstack-hook session-end --harness pi|cursor` calls `bridge_spawn(n)` after the reflect handoff. The
+checks run in the hook process: harness pi/cursor, `SSTACK_MEMORY_BRIDGE` unset, a git repo, memory on (a
+bad config counts as off). While off it does nothing at all. With memory on, the bridge off or no
+transcript file is logged (`skipped: bridge off (<reason>)`, `skipped: no transcript`) to stderr and to
+`<memory>/<repo_key>/bridge.log`, and the hook returns. Otherwise it starts
+`[python, bin/sstack-memory, bridge, --foreground]` detached (`NEW_GROUP`, stdout/stderr discarded) with
+`{harness, cwd, transcript, session_id}` on stdin, and returns without waiting.
+
+The foreground run (`bridge_run`) repeats the checks, then:
+
+1. Reads this transcript's offset (a line number) from `bridge.json` under `memory.lock`. pi's
+   `session_shutdown` fires again on new/resume/fork, so each run sees only messages on later lines.
+   An offset past the file's last message (a replaced file) reads it whole.
+2. Extracts user/assistant text with the harness's adapter (below), keeps messages after the offset and
+   scrubs them. Nothing new → logs `skipped: nothing new`, writes nothing.
+3. Writes `<root>/.sstack/runs/memory/<YYYYMMDD-HHMMSS>/` with `transcript.txt`, `brief.md` and the
+   `report.md` path.
+4. Calls `sstack_dispatch.main(["scout", "--brief", …, "--report", …, "--title", "sstack memory bridge",
+   "--via", "headless"])` from the repo root with `SSTACK_MEMORY_BRIDGE=1`, `SSTACK_REFLECT=1` and
+   `REMEMBER_NESTED_SUMMARIZER=1` set (and restored after).
+5. Takes the text after the report's first `SUMMARY:` (a scout panel: its first `exit 0` member), drops
+   lines that start with `#` or match either entry-header regex, and scrubs it. A non-zero exit, a
+   crash, no report or no summary → logged, offset kept, nothing written, return 2.
+6. `staging_append(store, remember_today(), "## HH:MM | <branch>\n<summary>")` (time in `REMEMBER_TZ`,
+   else local; branch from `git symbolic-ref --short HEAD`, else the short commit, else `HEAD`). A lock
+   timeout or write error → logged, offset kept, return 2.
+7. Saves the offset (the last summarized line) under `memory.lock`, logs `appended <n> messages to
+   today-<d>.md`, returns 0.
+
+The bridge never touches `now.md`, `*.done.md` or remember's cursors.
+
+## Scrubbing
+
+`scrub(text) -> (text, {rule: count})` runs before any model sees an extract (bridge and backfill), and
+again over the bridge summary. Each match becomes `[REDACTED:<rule>]`; for a rule with a capture group
+only group 1 (the secret) is replaced, so `API_KEY=` and surrounding words stay. Rules, in order:
+private-key, jwt, aws-access-token, github-pat, github-fine-grained-pat, github-oauth, gitlab-pat,
+slack-bot-token, slack-webhook-url, stripe-access-token, anthropic-api-key, openai-api-key, gcp-api-key,
+npm-access-token, huggingface-access-token (gitleaks, MIT, translated from RE2: a leading `(?i)` becomes
+a scoped `(?i:…)`, every rule runs with `re.ASCII`; notice in [THIRD_PARTY.md](../THIRD_PARTY.md)), then
+sstack's own: `env-secret` (a `NAME=value` line whose name contains KEY, TOKEN, SECRET or PASSWORD/PASSWD,
+optionally `export`ed; the value is replaced), `url-password` (`://user:<pw>@`), `bearer-token`
+(`Authorization: Bearer <token>`, case-insensitive). Notes are stored as typed; the scrub never touches them.
+
+## Backfill adapters
+
+`sessions(root, sources, since=None, thread=None) -> ([Session], [(path, reason)])`. A `Session` is
+`(source, id, cwd, day, messages[(role, text)], marker)`, user and assistant text only; `day` is the
+local date of its last kept message; `marker` is `<message count>:<sha256(last text)[:12]>`. `since`
+(ISO date) drops older messages and skips files whose mtime is older. `thread` keeps one session id.
+A file that can't be read or decoded → `unreadable: <error>`; a file with no JSON object, the wrong
+header or a non-`.jsonl` name → `unknown format`. Both go to the skipped list; neither is fatal.
+
+| source | files | belongs to the repo when | dated by | kept |
+|---|---|---|---|---|
+| claude | `~/.claude/projects/*/*.jsonl` | a line's `cwd` has the same primary checkout (worktrees included) | each line's `timestamp` | `type` user/assistant, not `isMeta`; text blocks only (no tool use/results) |
+| codex | `~/.codex/sessions/**/rollout-*.jsonl` | `session_meta.payload.cwd` matches | line `timestamp` | `response_item` messages with role user/assistant (never developer), minus injected `<environment_context>`/`<user_instructions>` |
+| t3 | `t3 thread list --project <primary> --json`, then `t3 thread show <id> --messages 100000 --json` (`T3CODE_CLI_PATH`, else `t3` on `PATH`, else `~/.t3/bin/t3`) | listed for the project | `updatedAt` | `messages[]` role user/assistant; no CLI → skipped `t3 CLI not found` |
+| cursor | `~/.cursor/projects/<slug>/agent-transcripts/**` for the primary checkout and each worktree, slug = path with every run of non-alphanumerics → `-` | its folder's slug | file mtime | `role` user/assistant, text blocks |
+| pi | `~/.pi/agent/sessions/*/*.jsonl` (v3) | the `session` header's `cwd` matches | entry `timestamp` (else `message.timestamp` ms) | the active branch only (from the last entry back through `parentId`), role user/assistant |
+
+A cwd that no longer exists matches when git still lists it as a worktree or it lies inside the primary
+checkout. `transcript_messages(harness, path)` gives one file's `[(line, role, text, day)]` for the bridge.
+Orca backfill is skipped, unverified.
+
+## Backfill command (planned)
 
 Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day summaries and ingests them with an idempotent source and message marker ledger. Older days and completed staging days go to history; today is never backfilled.
 
@@ -153,10 +240,6 @@ Backfill extracts transcripts, scrubs secrets before dispatch, generates per-day
 ## Backfill manifest and ledger (planned)
 
 A manifest contains `days`, mapping dates to `report`, `sources` (source, id, marker), and `dest`, plus `scope`. Each successful import records source, id, marker, day, sha256(summary), and dest in the JSONL ledger. Missing reports and reports without a `SUMMARY:` block are skipped without ledger updates. A rerun skips an already imported day, hash and destination. A completed remember staging day goes to history.
-
-## Scrubbing (planned)
-
-Before dispatch, scrub 15 gitleaks rules plus three local rules: .env KEY/TOKEN/SECRET/PASSWORD assignments, URL passwords, and Authorization: Bearer headers. The gitleaks rules are aws-access-token, github-pat, github-fine-grained-pat, github-oauth, gitlab-pat, slack-bot-token, slack-webhook-url, stripe-access-token, private-key, jwt, anthropic-api-key, openai-api-key, gcp-api-key, npm-access-token, and huggingface-access-token. Replace matches with `[REDACTED:<rule>]`. Notes are stored as typed.
 
 ## Implemented notes and recall details
 

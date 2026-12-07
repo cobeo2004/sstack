@@ -95,6 +95,14 @@ nests at `dispatch/<HHMM>-<role>/`, and the per-session offsets live in
 `.sstack/runs/reflect-state.json` is read once. `sstack-reflect-hook` also stays a Claude
 `SessionEnd` entry point of its own: it reads Claude's payload as is.
 
+On `pi` and `cursor` only, session-end then hands the payload to the memory bridge
+(`sstack_memory.bridge_spawn`, [memory.md](memory.md#session-end-bridge)), with or without a
+transcript. While `[memory]` is off, or inside the bridge's own scout (`SSTACK_MEMORY_BRIDGE`), it
+does nothing and prints nothing. With memory on, a skip (bridge off, no transcript) prints
+`sstack memory bridge: skipped: <reason>` to stderr and logs it; otherwise it starts
+`bin/sstack-memory bridge --foreground` detached and returns at once. Any error is swallowed; the
+exit code stays 0.
+
 ## Hook snippets
 
 Each harness note (`skills/sstack/harness-notes/<h>.md`) has one row per hook: `| post-edit hook |`

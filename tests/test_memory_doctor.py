@@ -1,0 +1,189 @@
+"""sstack-doctor's memory check and `sstack-memory init` (docs/spec/doctor.md, docs/spec/memory.md; R16, R17, A1, A3)."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+from unittest import mock
+
+import helpers
+import sstack_doctor as doctor
+import sstack_memory as M
+from sstack_config import ConfigError
+from test_memory_remember import RememberEnv
+
+
+class DoctorEnv(RememberEnv):
+    def check(self):
+        """('PASS'|'WARN', text) of the memory check."""
+        try:
+            return 'PASS', doctor._memory(self.root)
+        except doctor.Warn as e:
+            return 'WARN', str(e)
+
+    def static_line(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            doctor.static(self.root)
+        return next(line for line in out.getvalue().splitlines() if ' memory: ' in line)
+
+
+class Doctor(DoctorEnv):
+    def test_off_pass(self):
+        os.environ.pop('SSTACK_MEMORY')
+        self.assertEqual(self.check(), ('PASS', 'off'))
+        self.assertEqual(self.static_line(), 'PASS memory: off')
+
+    def test_on_detail_kb_per_source(self):
+        store = self.bridged()
+        M.note(self.root, 'x' * 2000, author='t')
+        self.write(self.root, '.sstack/wiki/lessons.md', '# Lessons\n\n- [accepted] seen=1 id=L1 | a lesson worth keeping for the doctor count' + 'x' * 200 + '\n')
+        status, text = self.check()
+        self.assertEqual(status, 'PASS', text)
+        self.assertRegex(text, rf'^on \(environment\); remember 0\.43\.1; store {__import__("re").escape(str(store))}; '
+                               r'bridge on; inject KB notes=2\.\d remember=0\.[1-9] lessons=0\.\d$')
+        self.assertNotIn('lessons=0.0', text)
+
+    def test_bad_value_fail(self):
+        os.environ['SSTACK_MEMORY'] = 'maybe'
+        with self.assertRaises(ConfigError):
+            doctor._memory(self.root)
+        self.assertEqual(self.static_line(), 'FAIL memory: SSTACK_MEMORY must be 0 or 1')
+        os.environ['SSTACK_MEMORY'] = '1'
+        self.glob_cfg('[memory]\ninject_max_kb = 0\n')
+        self.assertTrue(self.static_line().startswith('FAIL memory: [memory] inject_max_kb'))
+
+    def test_untrusted_warn(self):
+        os.environ.pop('SSTACK_MEMORY')
+        self.repo_cfg('[memory]\nenabled = true\n')
+        status, text = self.check()
+        self.assertEqual(status, 'WARN')
+        self.assertTrue(text.startswith('off; ignored: '), text)
+        self.assertIn('[memory]; add the repo to', text)
+
+    def test_version_warn(self):
+        self.install('remember-0.44'); self.make_store()
+        status, text = self.check()
+        self.assertEqual(status, 'WARN')
+        self.assertIn('remember 0.44.0;', text)
+        self.assertIn('bridge off: remember 0.44.0 is not 0.43.x', text)
+
+    def test_store_warn(self):
+        self.install()
+        status, text = self.check()
+        self.assertEqual(status, 'WARN')
+        self.assertIn('store none;', text)
+        self.assertIn('bridge off: no remember session-slug record', text)
+        self.make_store(project_dir=self.home)
+        self.assertIn('bridge off: remember session-slug record is for another project', self.check()[1])
+
+    def test_remember_absent_suggests(self):
+        status, text = self.check()
+        self.assertEqual(status, 'WARN')
+        self.assertIn('remember absent;', text)
+        self.assertIn('remember not installed: install the remember plugin', text)
+
+    def test_staging_waiting_warn(self):
+        store = self.bridged()
+        (store / f'today-{M.remember_today()}.md').write_text('## 08:00 | main\nlive\n', encoding='utf-8')
+        self.assertEqual(self.check()[0], 'PASS')  # today's file and .done.md days are not waiting
+        (store / 'today-2026-11-01.md').write_text('## 12:00 | main\nold\n', encoding='utf-8')
+        status, text = self.check()
+        self.assertEqual(status, 'WARN')
+        self.assertIn('1 remember staging file(s) wait', text)
+        install = M.remember_install()['path']
+        self.write(install, 'hooks/hooks.json', '{}')
+        self.write(self.home, '.claude/settings.json', json.dumps({'enabledPlugins': {M.REMEMBER_PLUGIN: True}}))
+        self.assertEqual(self.check()[0], 'PASS')
+        self.write(self.home, '.claude/settings.json', json.dumps({'enabledPlugins': {M.REMEMBER_PLUGIN: False}}))
+        self.assertEqual(self.check()[0], 'WARN')
+        self.write(self.home, '.codex/hooks.json', '{"hooks": {"SessionStart": [{"command": "remember/session-start-hook.sh"}]}}')
+        self.assertEqual(self.check()[0], 'PASS')
+
+
+class Init(DoctorEnv):
+    def setUp(self):
+        super().setUp()
+        os.environ.pop('SSTACK_MEMORY')
+        which = mock.patch.object(M.shutil, 'which', return_value=None)
+        which.start()
+        self.addCleanup(which.stop)
+
+    def cli(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('SSTACK_', 'T3CODE', 'ORCA_'))}
+        return subprocess.run([sys.executable, str(helpers.REPO / 'bin' / 'sstack-memory'), *args], capture_output=True,
+                              text=True, encoding='utf-8', env=env, cwd=self.root, timeout=60)
+
+    def test_writes_enabled_once(self):
+        path = self.root / '.sstack' / 'local' / 'config.toml'
+        first = M.init(self.root)
+        self.assertEqual(first[0], f'{path}: wrote [memory] enabled = true')
+        self.assertTrue(M.config.memory(M.config.load(self.root))['enabled'])
+        second = M.init(self.root)
+        self.assertEqual(second[0], f'{path}: [memory] already set; left unchanged')
+        self.assertEqual(path.read_text(encoding='utf-8'), '[memory]\nenabled = true\n')
+
+    def test_appends_to_existing_config(self):
+        path = self.write(self.root, '.sstack/local/config.toml', '[reflect]\nauto = false')
+        M.init(self.root)
+        self.assertEqual(path.read_text(encoding='utf-8'), '[reflect]\nauto = false\n\n[memory]\nenabled = true\n')
+
+    def test_never_overwrites(self):
+        path = self.write(self.home, '.sstack/config.toml',
+                          (self.home / '.sstack/config.toml').read_text(encoding='utf-8') + '\n[memory]\nenabled = false\ninject_max_kb = 4\n')
+        before = path.read_bytes()
+        out = M.init(self.root, 'home')
+        self.assertIn('already set; left unchanged', out[0])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(M.config.memory(M.config.load(self.root))['enabled'])
+
+    def test_repo_layer_untrusted_note(self):
+        out = M.init(self.root, 'repo')
+        self.assertTrue(out[0].endswith('wrote [memory] enabled = true'))
+        self.assertIn('repos.txt', out[1])
+
+    def test_prints_snippets_for_found_harnesses(self):
+        (self.home / '.claude').mkdir()
+        (self.home / '.pi').mkdir()
+        out = '\n'.join(M.init(self.root))
+        self.assertIn('session-start hooks:', out)
+        self.assertIn(f'{M.HOOK} session-start --harness claude', out)
+        self.assertIn('"SessionStart"', out)
+        self.assertIn('pi: already in the extension', out)
+        self.assertNotIn('--harness codex', out)
+        self.assertNotIn('cursor:', out)
+        (self.home / '.codex').mkdir()
+        (self.home / '.cursor').mkdir()
+        out = '\n'.join(M.init(self.root))
+        self.assertIn(f'{M.HOOK} session-start --harness codex', out)
+        self.assertIn('~/.codex/hooks.json', out)
+        self.assertIn('cursor: not wired', out)
+
+    def test_no_harness_found(self):
+        self.assertIn('session-start hooks: no harness found', M.init(self.root))
+
+    def test_suggests_remember(self):
+        out = M.init(self.root)
+        self.assertIn('remember: not installed; install the remember plugin', '\n'.join(out))
+        self.bridged()
+        out = '\n'.join(M.init(self.root))
+        self.assertIn('remember: 0.43.1 at', out)
+        self.assertIn('bridge: on (store', out)
+
+    def test_cli_runs_while_off_and_twice(self):
+        r = self.cli('status')
+        self.assertEqual(r.returncode, 3)
+        for expected in ('wrote', 'already set'):
+            r = self.cli('init')
+            self.assertEqual((r.returncode, r.stderr), (0, ''))
+            self.assertIn(expected, r.stdout.splitlines()[0])
+        self.assertEqual(self.cli('status').returncode, 0)
+
+    def test_cli_usage(self):
+        self.assertEqual(self.cli('init', '--repo', '--home').returncode, 1)
+        r = subprocess.run([sys.executable, str(helpers.REPO / 'bin' / 'sstack-memory'), 'init'], capture_output=True,
+                           text=True, encoding='utf-8', cwd=self.home, timeout=60,
+                           env={k: v for k, v in os.environ.items() if not k.startswith('SSTACK_')})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('--local needs a git repo', r.stderr)

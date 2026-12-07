@@ -1,0 +1,3 @@
+{"role":"user","message":{"content":[{"type":"text","text":"cursor-user-marker"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"cursor-assistant-marker"},{"type":"tool_use","name":"Read","input":{"path":"x"}}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"path":"y"}}]}}

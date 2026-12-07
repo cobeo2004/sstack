@@ -9,7 +9,7 @@
 | drive a browser | the active ADE's note; else Cursor's built-in browser tool if enabled; else the repo's e2e runner from the shell |
 | drive a device | the active ADE's note; else the repo's mobile runner (e.g. `maestro test`) from the shell |
 | post-edit hook | `afterFileEdit` in `~/.cursor/hooks.json` (`"version": 1`) → `<sstack>/bin/sstack-hook post-edit --harness cursor`; a failure goes to Cursor's hook log only, not to the agent (the installer prints the snippet) |
-| end-of-session hook | `sessionEnd` in `~/.cursor/hooks.json` → `<sstack>/bin/sstack-hook session-end --harness cursor`; no transcript → run `reflect` by hand (the installer prints the snippet) |
+| end-of-session hook | `sessionEnd` in `~/.cursor/hooks.json` → `<sstack>/bin/sstack-hook session-end --harness cursor`; no transcript → run `reflect` by hand (the installer prints the snippet); with `[memory]` on it also starts the memory bridge (a session summary into remember's staging file) |
 | session-start hook | none: sessionStart additional_context is dropped (forum 158452); the sstack start step runs sstack-memory show --harness cursor |
 
 - Headless child: `cursor-agent -p --force --model <m>`; read-only roles use

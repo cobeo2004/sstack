@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"pi-1","timestamp":"2026-11-30T03:00:00.000Z","cwd":"/repo"}
+{"type":"message","id":"e1","parentId":null,"timestamp":"2026-11-30T03:00:01.000Z","message":{"role":"system","content":"pi-system-marker","timestamp":1796007601000}}
+{"type":"message","id":"e2","parentId":"e1","timestamp":"2026-11-30T03:00:02.000Z","message":{"role":"user","content":[{"type":"text","text":"pi-user-marker"}],"timestamp":1796007602000}}
+{"type":"message","id":"e3","parentId":"e2","timestamp":"2026-11-30T03:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"pi-abandoned-marker"}],"timestamp":1796007603000}}
+{"type":"message","id":"e4","parentId":"e2","timestamp":"2026-11-30T03:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"pi-assistant-marker"},{"type":"toolCall","id":"c1","name":"bash","arguments":{}}],"timestamp":1796007604000}}
+{"type":"message","id":"e5","parentId":"e4","timestamp":"2026-11-30T03:00:05.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"pi-tool-marker"}],"timestamp":1796007605000}}
+{"type":"model_change","id":"e6","parentId":"e5","timestamp":"2026-11-30T03:00:06.000Z","provider":"anthropic","modelId":"m"}
