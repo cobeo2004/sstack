@@ -186,6 +186,8 @@ sstack model alias to the ADE's model id, and `[effort_option]` names the option
 effort. For T3: `claude` → `claudeAgent`, `haiku` → `claude-haiku-5-5`. An unmapped model is passed
 through and the payload call gets a `"note"`.
 
+Crew capability uses layered `ades/crew/<name>.toml` and an optional note beside it.
+
 ## How to change this
 
 - Built-in adapters: `defaults/ades/<name>.toml`, `.hook`, `.md`. Notes must keep the four

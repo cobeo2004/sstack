@@ -20,10 +20,10 @@ sstack-config sync >/dev/null          # your ~/.sstack profile, as sstack-insta
 
 | path | holds |
 |---|---|
-| `bin/` | entry points: `sstack-dispatch`, `sstack-config`, `sstack-doctor`, `sstack-ui`, `sstack-lessons`, `sstack-worktree`, `sstack-install`, `sstack-gate`, `sstack-pr-media`, `sstack-hook`, `sstack-reflect-hook`, `sstack-workflow`, `sstack-wiki` |
-| `lib/` | the code behind them: `sstack_config.py` (loader), `sstack_configcli.py`, `sstack_ade.py`, `sstack_dispatch.py`, `sstack_route.py`, `sstack_gate.py`, `sstack_doctor.py`, `sstack_ui.py`, `sstack_lessons.py`, `sstack_worktree.py`, `sstack_workflow.py`, `sstack_wiki.py` |
+| `bin/` | entry points: `sstack-dispatch`, `sstack-config`, `sstack-doctor`, `sstack-crew`, `sstack-ui`, `sstack-lessons`, `sstack-worktree`, `sstack-install`, `sstack-gate`, `sstack-pr-media`, `sstack-hook`, `sstack-reflect-hook`, `sstack-workflow`, `sstack-wiki` |
+| `lib/` | the code behind them: `sstack_config.py` (loader), `sstack_configcli.py`, `sstack_ade.py`, `sstack_dispatch.py`, `sstack_route.py`, `sstack_gate.py`, `sstack_doctor.py`, `sstack_crew.py`, `sstack_ui.py`, `sstack_lessons.py`, `sstack_worktree.py`, `sstack_workflow.py`, `sstack_wiki.py` |
 | `defaults/` | the profile template `sstack-config sync` copies into `~/.sstack`: `config.toml`, `harnesses/`, `roles/`, `ades/`, `steps/` (the built-in workflow, docs/spec/workflow.md); `hooks/pi-sstack.ts` (pi hook extension) |
-| `skills/<name>/SKILL.md` | the 15 skills; `skills/sstack/` is the router |
+| `skills/<name>/SKILL.md` | the 17 skills; `skills/sstack/` is the router |
 | `ui/` | dashboard front end (`index.html`, `app.js`, `pages/*.js`, `tokens.css`) |
 | `docs/spec/` | contracts: `config.md`, `workflow.md`, `gate.md`, `ade.md`, `dispatch.md`, `doctor.md`, `hooks.md`, `ui.md` |
 | `docs/guide/` | these user and agent guides |
@@ -154,6 +154,8 @@ git push -u origin my-change       # needs: network and push access
   after (config layout, dispatch flow, skill routing).
 - Review comes from a different model family than the author's; each finding is checked against
   the current code before acting on it.
+
+Crew implementation lives in `lib/sstack_crew.py`; its tests use the `test_crew_*.py` modules.
 
 ## How to change this
 

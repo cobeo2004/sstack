@@ -21,6 +21,7 @@ names, so a surprising WARN is a glance, not a broken config.
 | session harness | every harness's `[session]` is well formed: `detect` a non-empty list of env names, `agent` and `shell` each with a `name` and an `args` table (FAIL otherwise); WARN when a template harness has a `[session]` and the effective one has none (sync never rewrites a file). PASS lists the harnesses that have one |
 | hooks executable | every `ades/*.hook` that `ades()` returns is executable |
 | entry pointers | read-only, advice: every existing file among `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.cursor/AGENTS.md`, `~/.pi/agent/AGENTS.md` holds the sstack pointer (`<!-- sstack`, "start with the sstack skill", or "sstack first") with no competing precedence rule above it (`<tool> first`, "without asking", "do not stop to ask"). PASS names the files, or says `no agent instruction files`; a problem prints `WARN entry pointers: ~/.codex/AGENTS.md missing` or `… late (line 3: …)` |
+| crew | validates crew configuration and member files; warns about unavailable capability, orchestration, untrusted settings and unknown models; invalid member files FAIL when enabled and WARN when off |
 | skills resolve | every configured skill name (role `skills`, `[skills.kinds]`, `[practices]`; docs skipped) has a SKILL.md on some harness's skill path (docs/spec/dispatch.md#skills); else `WARN skills resolve: <missing>` |
 
 ## Smoke test (`sstack-doctor --smoke`)

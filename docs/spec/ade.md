@@ -100,6 +100,10 @@ tree check (docs/spec/dispatch.md) and warns on changes.
 holding that file wins. A user `ades/t3.toml` without `t3.md` keeps the built-in note; a user
 `ades/t3.hook` applies to whichever `t3.toml` wins.
 
+## Crew capability
+
+An adapter declares crew support in `ades/crew/<name>.toml`, with top-level `kind = "cli" | "hook" | "none"`; `ades/crew/<name>.md` provides its crew note. Both resolve independently through home, repo and local layers over the template fallback. Actions and placeholders are specified in [crew.md](crew.md). T3 uses CLI hire, send and show and a tool stop payload. Orca uses hook capabilities; unsupported adapters need not declare the table.
+
 ## Hook
 
 Called once per member as `<hook> <capability>`, cwd = the dispatch cwd, JSON on stdin, JSON on
@@ -113,6 +117,7 @@ never in the cwd.
 | `delegate` | `{role, readonly, member, brief, report, cwd, title}`, plus `variant` (`"<stage>/<name>"`) for a stage variant's member (`member` then ends `#<stage>/<name>`, `brief` is its own) | stdout one of below |
 | `wait` | `{id}` | exit 0 done · 10 still running (re-polled every `[delegate] poll_s`) · other = failed → dispatch exit 1, no collect |
 | `collect` | `{id}` | stdout = report; no report → exit 1 → dispatch exit 1 |
+| `crew-hire`, `crew-send`, `crew-show`, `crew-stop`, `crew-probe` | crew action data | see [crew.md](crew.md) |
 | `cancel` | `{id}` | called on timeout; best effort (fake hooks touch `$SSTACK_HOOK_STATE/cancelled`) |
 
 `delegate` stdout:

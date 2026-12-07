@@ -220,6 +220,8 @@ sections, `## Delegation`, `## Browser`, `## Device`, `## Capture`; copy one fro
 `<sstack>/defaults/ades/` as a start. The note and the hook resolve per file: a repo `ades/t3.toml`
 without `t3.md` keeps your home profile's note, and a hook no layer has comes from the template.
 
+Add `ades/crew/<name>.toml` to declare crew capabilities and `ades/crew/<name>.md` for member instructions.
+
 ## How to change this
 
 - This page documents user adapters; nothing in `lib/` needs to change to add one.

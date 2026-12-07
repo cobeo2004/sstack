@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Skills](https://img.shields.io/badge/skills-15-orange)
+![Skills](https://img.shields.io/badge/skills-17-orange)
 
 [Overview](#overview) • [Docs](#docs) • [Getting started](#getting-started) • [Agent prompts](#agent-prompts) • [Usage](#usage) • [Configuration](#configuration) • [Skills](#skills)
 
@@ -14,7 +14,7 @@
 
 ## Overview
 
-sstack is a set of 15 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
+sstack is a set of 17 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
 
 Any step can be delegated to another harness and model. For example, implement runs on pi + DeepSeek while review runs on a codex + claude panel. Small TOML files, one per role, harness, tier and ADE, control the routing.
 
@@ -49,6 +49,7 @@ commands you can run as-is, their expected output and exit codes, and a "How to 
 section.
 
 - [Getting started](docs/guide/getting-started.md): install, check, first dispatch.
+- [Crew mode](docs/guide/crew.md): persistent members and messaging.
 - [Configuration](docs/guide/configuration.md): split layout, four layers, merge rules, migrate, `sstack-config show`.
 - [The workflow](docs/guide/workflow.md): step folders, a custom step, `min_score`, disabling a step.
 - [The gate](docs/guide/gate.md): deterministic `verify`, protected files, and PR evidence checks.
@@ -267,6 +268,7 @@ proves each kind of check.
 | `why` | Why code is this way, from history, with each claim tagged by confidence |
 | `diagram` | Architecture, sequence, data-flow, and state diagrams grounded in the code |
 | `code-graph` | Building the code graph and finding a diff's blast radius |
+| `crew` | Coordinating persistent project members |
 | `practices` | Finding best-practice skills and docs for the repo's stack, linked in `.sstack/project.toml` `[practices]` |
 | `unslop` | Cleaning code slop and AI-sounding prose out of a diff before the PR |
 | `reflect` | Turning corrections into lessons, and repeated lessons into structural edits |
