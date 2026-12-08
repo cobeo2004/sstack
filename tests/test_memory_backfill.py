@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import threading
@@ -311,7 +312,8 @@ class Extract(RunEnv):
         lines = [l for l in out.splitlines() if l.startswith('sstack-dispatch ')]
         self.assertEqual(len(lines), 2)
         folder = run / f'day-{ago(3)}'
-        self.assertEqual(lines[0], f'sstack-dispatch scout --brief {folder / "brief.md"} --report {folder / "report.md"} '
+        q = lambda path: shlex.quote(str(path))  # the command quotes paths; Windows backslash paths get quotes
+        self.assertEqual(lines[0], f'sstack-dispatch scout --brief {q(folder / "brief.md")} --report {q(folder / "report.md")} '
                                    f'--title "sstack memory backfill {ago(3)}"')
         self.assertEqual(out.splitlines()[-1], f'then: sstack-memory backfill --ingest {run.name}')
 

@@ -276,9 +276,10 @@ class Lock(RememberEnv):
         lock.release()
         self.assertTrue(self.lock.exists())
         (self.lock / lock.marker).write_text('', encoding='utf-8')
-        (self.lock / 'pid').write_text('1', encoding='utf-8')  # our marker, another pid: not ours on POSIX
+        (self.lock / 'pid').write_text('1', encoding='utf-8')  # our marker beside another owner's pid file
         lock.release()
-        self.assertEqual(self.lock.exists(), os.name != 'nt')
+        self.assertTrue(self.lock.exists())  # rmdir fails while their pid file is inside, on every platform
+        self.assertFalse((self.lock / lock.marker).exists())
 
     def test_windows_adopted_lock_survives_stale_release(self):  # review-1 I4 (Sol's repro)
         with mock.patch.object(M, '_is_windows', return_value=True), mock.patch.object(M.os, 'kill') as kill:
