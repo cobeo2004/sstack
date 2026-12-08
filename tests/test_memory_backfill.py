@@ -322,7 +322,15 @@ class Extract(RunEnv):
         self.assertNotIn(AKIA, extract)
         self.assertIn('[REDACTED:aws-access-token]', extract)
 
+    def test_via_headless_refused_in_untrusted_repo(self):  # Codex security review
+        self.claude('s1', ago(2), ['a'])
+        code, out, err = self.cli('--yes', '--via', 'headless')
+        self.assertEqual(code, 1)
+        self.assertIn('--via headless refused: repo not in ~/.sstack/repos.txt', err)
+        self.assertEqual(list((self.root / '.sstack' / 'runs').glob('memory-backfill-*')), [])
+
     def test_via_headless_runs_each_day(self):
+        self.write(self.home, '.sstack/repos.txt', f'{self.root}\n')  # headless dispatch needs a trusted repo
         self.claude('s1', ago(2), ['a'])
         self.claude('s2', ago(3), ['b'])
         script = self.write(self.home, 'fake_dispatch.py', (  # logs its call; succeeds only for OK_DAY

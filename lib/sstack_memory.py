@@ -1033,6 +1033,10 @@ def bridge_log(root, message, echo=True):
         pass
 
 
+UNTRUSTED_DISPATCH = ('repo not in ~/.sstack/repos.txt, and a headless dispatch here would run its .sstack harness '
+                      'and role settings; add the repo there to trust it')
+
+
 def _bridge_ready(n):
     """(root, bridge state) when the bridge should run for this normalized hook payload, else None
     (after logging the reason, except when memory is off: then it does nothing at all)."""
@@ -1042,6 +1046,9 @@ def _bridge_ready(n):
     try:
         if not config.memory(config.load(root))['enabled']: return None
     except (config.ConfigError, tomllib.TOMLDecodeError):
+        return None
+    if not config.trusted(root):  # dispatch would run the repo's own [harness] argv and roles, unasked
+        bridge_log(root, f'skipped: {UNTRUSTED_DISPATCH}')
         return None
     state = bridge_state(root)
     if not state['on']:
@@ -1642,6 +1649,7 @@ def backfill(root, a):
         print('\n'.join(lines) if lines else 'nothing to ingest')
         return code
     if a.via and not a.yes: raise config.ConfigError('--via headless needs --yes')
+    if a.via and not config.trusted(root): raise config.ConfigError(f'--via headless refused: {UNTRUSTED_DISPATCH}')
     sources = a.source.split(',') if a.source else list(SOURCES)
     if not sources or set(sources) - set(SOURCES): raise config.ConfigError(f'invalid --source (choose from {",".join(SOURCES)})')
     plan = backfill_plan(root, sources, a.since, a.thread, a.scope)

@@ -124,7 +124,8 @@ sstack-memory status --json  # needs: remember plugin and memory on
 ```
 
 At pi or Cursor session end, `sstack-hook session-end` starts a detached summarizer, so the harness
-never waits. It reads only the new part of the transcript, scrubs secrets, dispatches the `scout`
+never waits. It runs only in a repo listed in `~/.sstack/repos.txt`, because the dispatch uses the repo's
+`.sstack` harness and role settings; elsewhere it logs `skipped: repo not in ~/.sstack/repos.txt`. It reads only the new part of the transcript, scrubs secrets, dispatches the `scout`
 role, and appends one `## HH:MM | <branch>` entry to remember's `today-<date>.md` under remember's
 `staging.lock`. One run per session at a time: a session end that fires while the last one is still
 summarizing logs `skipped: already running` (a claim older than 10 minutes, or whose process died, is
@@ -157,7 +158,7 @@ sstack-memory backfill --ingest           # needs: the dispatched reports
 
 `--yes` writes scrubbed per-day extracts and briefs under `.sstack/runs/memory-backfill-<stamp>/` and
 prints one dispatch line per day. An agent runs those lines (the `memory` skill says how), or
-`--via headless` runs them in this process. `--ingest` reads each day's report and writes its
+`--via headless` runs them in this process (only in a repo listed in `~/.sstack/repos.txt`). `--ingest` reads each day's report and writes its
 summary. A day without a summary is skipped and retried next time. Two ingests at once run one
 after the other. Each entry carries an import key (`(import <run id>/<day>/<scope>)`, the run id
 being random per `--yes`) in its source line, so an ingest that died after writing but before (or

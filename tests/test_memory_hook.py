@@ -179,6 +179,7 @@ class Bridge(HookEnv):
         self.transcript = self.write(self.home, 'pi-session.jsonl',
                                      PI_TRANSCRIPT.read_text(encoding='utf-8').replace('"/repo"', json.dumps(str(self.root))))
         self.calls = []
+        self.write(self.home, '.sstack/repos.txt', f'{self.root}\n')  # the bridge dispatches only in a trusted repo
 
     def payload(self, harness='pi', **kw):
         return {'harness': harness, 'cwd': str(self.root), 'transcript': str(self.transcript), 'session_id': 's1', **kw}
@@ -382,6 +383,17 @@ class Bridge(HookEnv):
             M.bridge_spawn(self.payload())
         popen.assert_not_called()
         self.assertIn('skipped: bridge off (remember not installed)', self.log())
+
+    def test_untrusted_repo_never_dispatches(self):  # Codex security review: the repo's harness argv would run
+        self.bridged()
+        (self.home / '.sstack' / 'repos.txt').unlink()
+        with mock.patch.object(M, '_popen') as popen:
+            M.bridge_spawn(self.payload())
+        popen.assert_not_called()
+        with self.dispatch() as main:
+            M.bridge_run(self.payload())
+        main.assert_not_called()
+        self.assertIn('skipped: repo not in ~/.sstack/repos.txt', self.log())
 
     def test_dispatch_failure_writes_nothing(self):
         store = self.bridged()

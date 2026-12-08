@@ -160,8 +160,10 @@ counts only for repos in `repos.txt`. Then:
 
 `sstack-hook session-end --harness pi|cursor` calls `bridge_spawn(n)` after the reflect handoff. The
 checks run in the hook process: harness pi/cursor, `SSTACK_MEMORY_BRIDGE` unset, a git repo, memory on (a
-bad config counts as off). While off it does nothing at all. With memory on, the bridge off or no
-transcript file is logged (`skipped: bridge off (<reason>)`, `skipped: no transcript`) to stderr and to
+bad config counts as off), and the repo listed in `~/.sstack/repos.txt` (the dispatch would otherwise run the
+repo's own `.sstack` harness argv and roles, unasked). While off it does nothing at all. With memory on, an
+untrusted repo, the bridge off or no transcript file is logged (`skipped: repo not in ~/.sstack/repos.txt …`,
+`skipped: bridge off (<reason>)`, `skipped: no transcript`) to stderr and to
 `<memory>/<repo_key>/bridge.log`, and the hook returns. Otherwise it starts
 `[python, bin/sstack-memory, bridge, --foreground]` detached (`NEW_GROUP`, stdout/stderr discarded) with
 `{harness, cwd, transcript, session_id}` on stdin, and returns without waiting.
@@ -299,7 +301,8 @@ member notes, never remember, and the thread `adopt` just messaged always counts
 (the new messages as `<role>: <text>` under `## <source> <id>`, scrubbed) and `day-<d>/brief.md`, plus
 `manifest.json`. It then prints one line per day,
 `sstack-dispatch scout --brief <brief> --report <day-<d>/report.md> --title "sstack memory backfill <d>"`, and
-`then: sstack-memory backfill --ingest <run>`. With `--via headless` (needs `--yes`) sstack runs those
+`then: sstack-memory backfill --ingest <run>`. With `--via headless` (needs `--yes`, and the repo in `~/.sstack/repos.txt`: else exit 1
+`--via headless refused: …`) sstack runs those
 dispatches itself, at most `rules.max_parallel` at a time, from the repo root with the bridge's guard env
 (`SSTACK_MEMORY_BRIDGE`, `SSTACK_REFLECT`, `REMEMBER_NESTED_SUMMARIZER` = 1); each day's dispatch output goes
 to `day-<d>/dispatch.log`. Any failed dispatch → exit 2 (the other days' reports stay).
