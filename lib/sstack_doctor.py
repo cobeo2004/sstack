@@ -342,6 +342,11 @@ def _crew(root):
         data = C._read(path)
         if 'crew' in data and not C.trusted(root):
             warnings.append(f'ignored: {path} [crew]; add the repo to ~/.sstack/repos.txt')
+    local_dir = dict(layers(root)).get('local')
+    if local_dir and (path := local_dir / 'config.toml').is_file():
+        if 'crew' in C._read(path) and C.untrusted_layer('local', local_dir, root):
+            warnings.append(f'ignored: {path} [crew]: the file is tracked by git; untrack it '
+                            '(git rm --cached) and add .sstack/local/ to .gitignore')
     directories = crew.member_paths(root) if root else [home_dir() / 'crew/members']
     if root and not C.trusted(root):
         home, repo = directories

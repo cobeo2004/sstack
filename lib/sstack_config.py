@@ -93,6 +93,38 @@ def trusted(root: Path) -> bool:
     return bool({str(root.resolve()), str(_primary(root).resolve())} & entries)
 
 
+TRUST_TABLES = ("crew", "memory")  # tables a repo-controlled layer may set only when trusted
+
+
+def tracked(path: Path) -> bool:
+    """Whether git tracks `path` (`git ls-files --error-unmatch`): a committed `.sstack/local/` file
+    is repo-controlled, so it is no more trusted than the repo layer. Not cached: `git add` changes
+    the answer without touching the file."""
+    if not path.is_file():
+        return False
+    try:
+        r = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", "--", path.name],
+                           capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+def untrusted_layer(name: str, directory: Path, root: Path | None, data: dict | None = None) -> bool:
+    """True when this layer's [crew] and [memory] tables must be ignored: the repo layer of a repo not
+    in repos.txt, or a local layer whose config.toml is tracked by git (only checked when `data`,
+    the file's tables, holds one of them)."""
+    if root is None:
+        return False
+    if name == "repo":
+        return not trusted(root)
+    if name == "local":
+        if data is not None and not any(t in data for t in TRUST_TABLES):
+            return False
+        return tracked(directory / "config.toml")
+    return False
+
+
 def layers(root: Path | None) -> list[tuple[str, Path]]:
     """[(name, dir)] lowest first: home, then repo and local when in a git repo."""
     out = [("home", home_dir())]
@@ -168,13 +200,13 @@ def load(root: Path | None, _ls: list | None = None) -> dict:
     plus config.toml keys (ade, dispatch, rules, reflect, routing)}. ADEs: see ades().
     `_ls` reads a different [(name, dir)] stack, for validating a staged layer."""
     cfg: dict = {}
+    dirs = dict(_ls or layers(root))
     for name, data in _layer_datas(root, _ls):
         if name == "repo" and isinstance(data.get("decider"), dict):  # the API key goes to this url
             data["decider"].pop("url", None)
-        if name == "repo" and "crew" in data and root is not None and not trusted(root):
-            data.pop("crew")
-        if name == "repo" and "memory" in data and root is not None and not trusted(root):
-            data.pop("memory")
+        if any(t in data for t in TRUST_TABLES) and untrusted_layer(name, dirs[name], root, data):
+            for table in TRUST_TABLES:
+                data.pop(table, None)
         cfg = merge(cfg, data)
     if "harness" in cfg:
         cfg["harness"] = {k: v for k, v in cfg["harness"].items() if v.get("enabled") is not False}

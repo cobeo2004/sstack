@@ -280,6 +280,33 @@ class Lock(RememberEnv):
         lock.release()
         self.assertEqual(self.lock.exists(), os.name != 'nt')
 
+    def test_windows_adopted_lock_survives_stale_release(self):  # review-1 I4 (Sol's repro)
+        with mock.patch.object(M, '_is_windows', return_value=True), mock.patch.object(M.os, 'kill') as kill:
+            a = M.RememberLock(self.store).acquire()
+            t = time.time() - 31
+            os.utime(self.lock, (t, t))
+            b = M.RememberLock(self.store, timeout=1).acquire()
+            self.assertFalse((b.dir / a.marker).exists())  # the stale owner's marker went with the old dir
+            self.assertEqual([p.name for p in self.lock.iterdir()], [b.marker])
+            a.release()  # the paused stale owner wakes up
+            self.assertTrue((self.lock / b.marker).exists())
+            b.release()
+        kill.assert_not_called()
+        self.assertFalse(self.lock.exists())
+        self.assertEqual([p.name for p in self.lock.parent.iterdir() if '.stale.' in p.name], [])
+
+    def test_windows_aged_pid_replaced_not_reused(self):  # I4: the 10-min steal also gets a fresh dir
+        self.held(pid=4242, age=601)
+        (self.lock / 'owner.sstack.old').write_text('', encoding='utf-8')
+        t = time.time() - 601
+        os.utime(self.lock, (t, t))
+        with mock.patch.object(M, '_is_windows', return_value=True), mock.patch.object(M.os, 'kill') as kill:
+            lock = M.RememberLock(self.store, timeout=1).acquire()
+            self.assertEqual([p.name for p in self.lock.iterdir()], [lock.marker])
+            lock.release()
+        kill.assert_not_called()
+        self.assertFalse(self.lock.exists())
+
     def test_remember_format_separator(self):
         path = M.staging_append(self.store, '2026-12-01', '## 09:05 | main\nfirst summary\n')
         M.staging_append(self.store, '2026-12-01', '## 10:10 | feat/x\nsecond summary')

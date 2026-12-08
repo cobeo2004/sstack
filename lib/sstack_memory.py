@@ -171,6 +171,28 @@ class RememberLock:
     def _age(self):
         return time.time() - self.dir.stat().st_mtime
 
+    def _replace(self):
+        """Windows takeover (we hold the steal claim or `adopt/`): rename the stale dir away whole and
+        mkdir a fresh one, so the stale owner's marker never sits in our dir and its late release()
+        finds nothing of its own to remove. False when someone else made the fresh dir first."""
+        stale = self.dir.with_name(f'{self.dir.name}.stale.{uuid.uuid4().hex[:12]}')
+        try:
+            os.rename(self.dir, stale)
+        except OSError:
+            return False
+        try:
+            os.mkdir(self.dir)
+        except OSError:
+            return False  # another acquirer saw the gap and owns the lock now
+        finally:
+            shutil.rmtree(stale, ignore_errors=True)
+        try:
+            self._own()
+        except OSError:
+            shutil.rmtree(self.dir, ignore_errors=True)
+            raise
+        return True
+
     def _steal(self, seen):
         claim = self.dir / f'pid.stealing.{os.getpid()}'
         try:
@@ -180,6 +202,8 @@ class RememberLock:
         if claim.read_text(encoding='utf-8').strip() != seen:
             os.rename(claim, self.dir / 'pid')  # it changed hands meanwhile: give it back
             return False
+        if _is_windows():
+            return self._replace()
         self._own()
         claim.unlink()
         return True
@@ -192,9 +216,8 @@ class RememberLock:
         try:
             if (self.dir / 'pid').exists() or list(self.dir.glob('pid.stealing.*')): return False
             if _is_windows():
-                with open(self.dir / self.marker, 'x', encoding='utf-8'): pass
-            else:
-                self._own(pid_exclusive=True)
+                return self._replace()
+            self._own(pid_exclusive=True)
             return True
         except OSError:
             return False
@@ -266,13 +289,19 @@ def remember_today():
     return remember_now().date().isoformat()
 
 
+class DayConsolidated(Exception):
+    """remember has retired the day (today-<d>.done.md exists): its staging file must not come back."""
+
+
 def staging_append(store, day, text, timeout=None):
     """Append one remember entry to <store>/today-<day>.md under staging.lock, the way remember's own
-    staging append does: a blank line first when the file is non-empty, then the entry."""
+    staging append does: a blank line first when the file is non-empty, then the entry. The
+    today-<day>.done.md check runs inside the lock, right before the append (DayConsolidated)."""
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day): raise ValueError(f'bad day {day!r}')
     if not REMEMBER_HEADER.match(text): raise ValueError('entry must start with "## HH:MM | <branch>"')
     path = Path(store) / f'today-{day}.md'
     with RememberLock(store, timeout=timeout):
+        if (Path(store) / f'today-{day}.done.md').exists(): raise DayConsolidated(f'today-{day}.done.md exists')
         sep = '\n' if path.exists() and path.stat().st_size else ''
         with path.open('a', encoding='utf-8', newline='') as f:
             f.write(sep + text.rstrip('\n') + '\n')
@@ -281,9 +310,19 @@ def staging_append(store, day, text, timeout=None):
 
 # Secret scrub (R14, A7). The first 15 rules are gitleaks' (config/gitleaks.toml, MIT, Copyright (c) 2019
 # Zachary Rice; notice in docs/THIRD_PARTY.md), translated from RE2: a leading `(?i)` becomes a scoped
-# `(?i:…)` and every rule runs with re.ASCII. The last 3 are sstack's own. When a rule has a group, only
-# group 1 (the secret) is replaced; otherwise the whole match is.
+# `(?i:…)` and every rule runs with re.ASCII. The last 3 are sstack's own. When a rule has a `secret`
+# group (else group 1), only that group is replaced; otherwise the whole match is. A rule listed in
+# SCRUB_NAMES redacts only when its `name` group passes that check.
 _END = r'''(?:[\x60'"\s;]|\\[nr]|$)'''
+# env-secret: `[export ]NAME=value`, `NAME: value` (YAML) at a line start, or `"NAME": value` (JSON)
+# anywhere. The name is one bounded identifier token (no nested repetition, so matching stays linear
+# however long the line) and the KEY/TOKEN/SECRET/PASSWORD test runs in Python. A quoted value is
+# taken whole, spaces included, to its closing quote or the end of the line.
+_IDENT = r'[A-Za-z_][A-Za-z0-9_.-]{0,127}(?![A-Za-z0-9_.-])'
+_VALUE = r'''(?P<secret>"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|[^\s"',;}\]]+)'''
+_ENV = (r'(?:^[ \t]*(?:export[ \t]+)?(?P<name>' + _IDENT + r')[ \t]*[=:]'
+        r'|"(?P<jname>' + _IDENT + r')"[ \t]*:)[ \t]*' + _VALUE)
+SECRET_NAME = re.compile(r'KEY|TOKEN|SECRET|PASSW(?:OR)?D', re.I)
 SCRUB_RULES = [(name, re.compile(rx, re.ASCII | re.M)) for name, rx in (
     ('private-key', r'(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----)'),
     ('jwt', r'\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9\/\\_-]{17,}\.(?:[a-zA-Z0-9\/\\_-]{10,}={0,2})?)' + _END),
@@ -301,24 +340,34 @@ SCRUB_RULES = [(name, re.compile(rx, re.ASCII | re.M)) for name, rx in (
     ('gcp-api-key', r'\b(AIza[\w-]{35})' + _END),
     ('npm-access-token', r'(?i:\b(npm_[a-z0-9]{36})' + _END + ')'),
     ('huggingface-access-token', r'\b(hf_(?i:[a-z]{34}))' + _END),
-    ('env-secret', r'^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D)[A-Za-z0-9_]*'
-                   r'[ \t]*=[ \t]*(\S+)'),
+    ('env-secret', _ENV),
     ('url-password', r'://[^/\s:@]+:([^/\s@]+)@'),
-    ('bearer-token', r'(?i:authorization)[ \t]*:[ \t]*(?i:bearer)[ \t]+(\S+)'),
+    ('bearer-token', r'''(?i:authorization)["']?[ \t]*[:=][ \t]*["']?(?i:bearer)[ \t]+([^\s"']+)'''),
 )]
+SCRUB_NAMES = {'env-secret': lambda m: bool(SECRET_NAME.search(m.group('name') or m.group('jname') or ''))}
 
 
 def scrub(text):
     """(text with every secret replaced by [REDACTED:<rule>], {rule: count})."""
     counts = {}
     for name, rx in SCRUB_RULES:
-        def sub(m, name=name):
+        group = rx.groupindex.get('secret', 1) if rx.groups else None
+        check = SCRUB_NAMES.get(name)
+
+        def sub(m, name=name, group=group, check=check):
+            if check and not check(m): return m.group(0)
             counts[name] = counts.get(name, 0) + 1
-            if rx.groups and m.group(1) is not None:
-                return m.group(0)[:m.start(1) - m.start()] + f'[REDACTED:{name}]' + m.group(0)[m.end(1) - m.start():]
+            if group is not None and m.group(group) is not None:
+                return m.group(0)[:m.start(group) - m.start()] + f'[REDACTED:{name}]' + m.group(0)[m.end(group) - m.start():]
             return f'[REDACTED:{name}]'
         text = rx.sub(sub, text)
     return text, counts
+
+
+def scrub_messages(messages):
+    """`<role>: <text>` blocks, each body scrubbed on its own before the role prefix goes on, so a
+    secret on a message's first line still sits at a line start for the line-anchored rules."""
+    return '\n\n'.join(f'{role}: {scrub(text)[0]}' for role, text in messages)
 
 
 def paths(root):
@@ -332,7 +381,7 @@ def enabled_layer(root):
         path = directory / 'config.toml'
         if path.is_file():
             table = tomllib.loads(path.read_text(encoding='utf-8')).get('memory', {})
-            if isinstance(table, dict) and 'enabled' in table and (name != 'repo' or config.trusted(root)):
+            if isinstance(table, dict) and 'enabled' in table and not config.untrusted_layer(name, directory, root):
                 layer = name
     return 'environment' if 'SSTACK_MEMORY' in os.environ else layer
 
@@ -596,14 +645,32 @@ class Session:
     id: str
     cwd: str | None
     day: str
-    messages: list = field(default_factory=list)  # [(role, text)], user/assistant only
-    marker: str = ''
+    messages: list = field(default_factory=list)  # [(role, text)] since `since`, user/assistant only
+    marker: str = ''  # message_marker of the whole transcript, `since` or not
+    full: list = field(default_factory=list)  # [(role, text, day)]: every message, oldest first
+
+
+def _prefix_hash(messages):
+    h = hashlib.sha256()
+    for role, text, *_ in messages:
+        h.update(json.dumps([role, text], ensure_ascii=False).encode('utf-8') + b'\n')
+    return h.hexdigest()[:16]
 
 
 def message_marker(messages):
-    """`<count>:<sha256(last text)[:12]>`: how far a source has been read, for the ledger."""
-    last = messages[-1][1] if messages else ''
-    return f'{len(messages)}:' + hashlib.sha256(last.encode('utf-8')).hexdigest()[:12]
+    """`<count>:<sha256 of those first count messages>`: how far a source has been read, for the ledger."""
+    return f'{len(messages)}:{_prefix_hash(messages)}'
+
+
+def resume_at(messages, marker):
+    """(index of the first message a ledger marker has not seen, rewritten). No marker: (0, False). The
+    marker's count is trusted only when the hash of that many leading messages still matches; when it
+    does not (the transcript was rewritten or is shorter), every message counts as new: (0, True)."""
+    count, _, digest = (marker or '').partition(':')
+    if not count.isdigit() or not digest: return 0, bool(marker)
+    n = int(count)
+    if n <= len(messages) and _prefix_hash(messages[:n]) == digest: return n, False
+    return 0, True
 
 
 def _day(stamp, fallback):
@@ -692,7 +759,8 @@ def parse_codex(path):
         text = _text(p.get('content'))
         if p.get('role') in ('user', 'assistant') and text and not text.startswith(CODEX_CONTEXT):
             out.append((n, p['role'], text, _day(o.get('timestamp'), fallback)))
-    return meta.get('cwd'), str(meta.get('id') or meta.get('session_id') or Path(path).stem), out
+    ident = next((v for v in (meta.get('id'), meta.get('session_id')) if isinstance(v, str) and v), Path(path).stem)
+    return meta.get('cwd'), ident, out
 
 
 def parse_cursor(path):
@@ -717,7 +785,7 @@ def parse_pi(path):
     entries = {o['id']: (n, o) for n, o in rows[1:] if isinstance(o.get('id'), str)}
     leaf = next((o['id'] for _, o in reversed(rows[1:]) if isinstance(o.get('id'), str)), None)
     chain, seen = [], set()
-    while leaf in entries and leaf not in seen:
+    while isinstance(leaf, str) and leaf in entries and leaf not in seen:
         seen.add(leaf)
         chain.append(entries[leaf])
         leaf = entries[leaf][1].get('parentId')
@@ -727,7 +795,8 @@ def parse_pi(path):
         if o.get('type') != 'message' or not isinstance(m, dict) or m.get('role') not in ('user', 'assistant'): continue
         text = _text(m.get('content'))
         if text: out.append((n, m['role'], text, _day(o.get('timestamp') or m.get('timestamp'), fallback)))
-    return head.get('cwd'), str(head.get('id') or Path(path).stem), out
+    ident = head.get('id')
+    return head.get('cwd'), ident if isinstance(ident, str) and ident else Path(path).stem, out
 
 
 PARSERS = {'claude': parse_claude, 'codex': parse_codex, 'cursor': parse_cursor, 'pi': parse_pi}
@@ -777,10 +846,11 @@ def cursor_slug(path):
 
 
 def _session(source, ident, cwd, rows, since):
-    rows = [r for r in rows if since is None or r[3] >= since]
-    if not rows: return None
-    messages = [(role, text) for _, role, text, _ in rows]
-    return Session(source, ident, cwd, max(r[3] for r in rows), messages, message_marker(messages))
+    kept = [r for r in rows if since is None or r[3] >= since]
+    if not kept: return None
+    full = [(role, text, day) for _, role, text, day in rows]
+    return Session(source, ident, cwd if isinstance(cwd, str) else None, max(r[3] for r in kept),
+                   [(role, text) for _, role, text, _ in kept], message_marker(full), full)
 
 
 def _t3_cli():
@@ -813,16 +883,19 @@ def _t3_sessions(root, since, thread, skipped):
         if since and not thread and _day(item.get('updatedAt'), since) < since: continue
         try:
             data = _t3_json(cli, 'thread', 'show', ident, '--messages', str(T3_MESSAGES))
-            info, messages = data.get('thread') or {}, data.get('messages')
-            if not isinstance(messages, list): raise ValueError('unknown format')
-        except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as e:
+            if not isinstance(data, dict): raise ValueError('unknown format')
+            info, messages = data.get('thread'), data.get('messages')
+            info = {} if info is None else info
+            if not isinstance(info, dict) or not isinstance(messages, list): raise ValueError('unknown format')
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
             skipped.append((f't3 thread {ident}', str(e)))
             continue
         day = _day(info.get('updatedAt') or item.get('updatedAt'), datetime.now().astimezone().date().isoformat())
         rows = [(i, m['role'], m['text'].strip(), day) for i, m in enumerate(messages, 1)
                 if isinstance(m, dict) and m.get('role') in ('user', 'assistant') and isinstance(m.get('text'), str)
                 and m['text'].strip()]
-        session = _session('t3', ident, info.get('worktreePath'), rows, since)
+        worktree = info.get('worktreePath')
+        session = _session('t3', ident, worktree if isinstance(worktree, str) else None, rows, since)
         if session: out.append(session)
     return out
 
@@ -862,6 +935,9 @@ def sessions(root, sources=SOURCES, since=None, thread=None):
             continue
         except ValueError as e:
             skipped.append((str(path), str(e)))
+            continue
+        except (TypeError, AttributeError, KeyError) as e:  # a field of an unexpected type: skip the file
+            skipped.append((str(path), f'malformed: {e.__class__.__name__}: {e}'))
             continue
         if thread and ident != thread: continue
         session = _session(source, ident, cwd, rows, since)
@@ -988,18 +1064,71 @@ def _run_dir(root):
             n += 1
 
 
+CLAIM_STALE = 600.0  # a bridge claim older than 10 min is stale (its run died); POSIX also checks the pid
+
+
+def _claim_path(root, key):
+    return paths(root)['repo'] / 'bridge-claims' / (hashlib.sha256(key.encode('utf-8')).hexdigest()[:16] + '.claim')
+
+
+def _claim_stale(path):
+    try:
+        age = time.time() - path.stat().st_mtime
+        pid = path.read_text(encoding='utf-8').split(' ', 1)[0]
+    except (OSError, UnicodeDecodeError):
+        return True
+    if age >= CLAIM_STALE: return True
+    if _is_windows() or not pid.isdigit(): return False  # Windows: age only (no os.kill probe)
+    return not _pid_alive(int(pid))
+
+
+def bridge_claim(root, key):
+    """The claim token when this run may bridge the session, else None (another run holds it). The
+    claim is an O_EXCL file `<pid> <token>`, made and taken over only under the memory lock."""
+    path, token = _claim_path(root, key), uuid.uuid4().hex
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with locked(root):
+        if path.exists():
+            if not _claim_stale(path): return None
+            path.unlink(missing_ok=True)
+        with open(path, 'x', encoding='utf-8') as f: f.write(f'{os.getpid()} {token}')  # 'x' = O_EXCL
+    return token
+
+
+def bridge_unclaim(root, key, token):
+    path = _claim_path(root, key)
+    with contextlib.suppress(OSError), locked(root):
+        if path.read_text(encoding='utf-8').split(' ', 1)[-1] == token: path.unlink()
+
+
 def bridge_run(n):
     """The detached half: summarize the transcript's new messages with a headless scout and append
-    one `## HH:MM | <branch>` entry to remember's today-<d>.md. The offset is saved only after the
-    append, so any failure leaves the messages for the next session end. Returns 0, or 2 when the
+    one `## HH:MM | <branch>` entry to remember's today-<d>.md. One run per session at a time (the
+    claim); the offset is re-read under the memory lock right before the append and saved only after
+    it, so any failure leaves the messages for the next session end. Returns 0, or 2 when the
     dispatch or the staging append failed."""
     ready = _bridge_ready(n)
     if ready is None: return 0
     root, state = ready
+    key = str(Path(n['transcript']).resolve())
+    try:
+        token = bridge_claim(root, key)
+    except OSError as e:
+        bridge_log(root, f'skipped: bridge claim failed ({e})', echo=False)
+        return 2
+    if token is None:
+        bridge_log(root, 'skipped: already running', echo=False)
+        return 0
+    try:
+        return _bridge_run(n, root, state, key)
+    finally:
+        bridge_unclaim(root, key, token)
+
+
+def _bridge_run(n, root, state, key):
     transcript = Path(n['transcript'])
-    key = str(transcript.resolve())
     with locked(root):
-        start = _offsets(root).get(key, 0)
+        first = start = _offsets(root).get(key, 0)
     try:
         rows = transcript_messages(n['harness'], transcript)
     except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -1010,7 +1139,7 @@ def bridge_run(n):
     if not new:
         bridge_log(root, 'skipped: nothing new', echo=False)
         return 0
-    text = scrub('\n\n'.join(f'{role}: {body}' for _, role, body, _ in new))[0]
+    text = scrub_messages([(role, body) for _, role, body, _ in new])
     run = _run_dir(root)
     (run / 'transcript.txt').write_text(text + '\n', encoding='utf-8')
     brief, report = run / 'brief.md', run / 'report.md'
@@ -1037,14 +1166,17 @@ def bridge_run(n):
     day = remember_today()
     entry = f"## {remember_now().strftime('%H:%M')} | {_branch(n.get('cwd') or root)}\n{summary}"
     try:
-        staging_append(state['store'], day, entry)
-    except OSError as e:
+        with locked(root):  # append only if no other run moved the offset meanwhile, then advance it
+            offsets = _offsets(root)
+            if offsets.get(key, 0) != first:
+                bridge_log(root, 'skipped: offset moved while summarizing (another run appended)', echo=False)
+                return 0
+            staging_append(state['store'], day, entry)
+            offsets[key] = new[-1][0]
+            _atomic_write(paths(root)['repo'] / 'bridge.json', json.dumps(offsets, indent=1, sort_keys=True) + '\n')
+    except (OSError, DayConsolidated) as e:
         bridge_log(root, f'staging append failed ({e}); offset kept', echo=False)
         return 2
-    with locked(root):
-        offsets = _offsets(root)
-        offsets[key] = max(new[-1][0], offsets.get(key, 0) if isinstance(offsets.get(key), int) else 0)
-        _atomic_write(paths(root)['repo'] / 'bridge.json', json.dumps(offsets, indent=1, sort_keys=True) + '\n')
     bridge_log(root, f'appended {len(new)} messages to today-{day}.md', echo=False)
     return 0
 
@@ -1091,17 +1223,10 @@ def ledger(root):
     return rows
 
 
-def _sha12(text):
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]
-
-
 def new_messages(messages, marker):
-    """The messages after the one a ledger marker names (all of them when it is gone or absent)."""
-    sha = (marker or '').partition(':')[2]
-    if sha:
-        for i in range(len(messages) - 1, -1, -1):
-            if _sha12(messages[i][1]) == sha: return messages[i + 1:]
-    return list(messages)
+    """The messages after the first `count` a ledger marker covers (all of them when it is absent or
+    the transcript no longer starts with what it hashed)."""
+    return list(messages[resume_at(messages, marker)[0]:])
 
 
 def scout_model(root):
@@ -1116,6 +1241,14 @@ def scout_model(root):
     except config.ConfigError as e:
         return f'unresolved ({e})'
     return f"{member['harness']}/{member['model']} ({route})" if member else 'local'
+
+
+def ledger_scope(row):
+    """The destination scope a ledger row's progress counts for: `member:<name>`, else `project`."""
+    scope = row.get('scope')
+    if isinstance(scope, str) and scope: return scope
+    dest = row.get('dest')
+    return dest if isinstance(dest, str) and dest.startswith('member:') else 'project'
 
 
 def _destination(day, today, keep_days, bridge, scope):
@@ -1142,17 +1275,20 @@ def backfill_plan(root, sources=SOURCES, since=None, thread=None, scope=None):
         if not scope.startswith('member:'): raise config.ConfigError('--scope must be member:<name>')
         scope_path(root, scope)  # validates the name
     found, skipped = sessions(root, sources, first, thread)
+    target = scope or 'project'
     last = {}
     for row in ledger(root):
-        if isinstance(row.get('source'), str) and isinstance(row.get('id'), str):
+        if isinstance(row.get('source'), str) and isinstance(row.get('id'), str) and ledger_scope(row) == target:
             last[(row['source'], row['id'])] = row.get('marker')
     bridge = bridge_state(root)
-    days, stats, today_sessions = {}, {s: [0, 0, set()] for s in sources}, 0
+    days, stats, today_sessions, rewritten = {}, {s: [0, 0, set()] for s in sources}, 0, []
     for session in found:
-        if session.day >= today:
+        if session.day >= today and scope is None:  # a member scope never goes to remember: today too
             today_sessions += 1
             continue
-        new = new_messages(session.messages, last.get((session.source, session.id)))
+        start, changed = resume_at(session.full, last.get((session.source, session.id)))
+        if changed: rewritten.append(f'{session.source} {session.id}')
+        new = [(role, text) for role, text, d in session.full[start:] if d >= first]
         if not new: continue
         day = days.setdefault(session.day, {'sessions': []})
         day['sessions'].append((session, new))
@@ -1162,22 +1298,26 @@ def backfill_plan(root, sources=SOURCES, since=None, thread=None, scope=None):
         day['dest'], day['why'] = _destination(d, today, settings['backfill_remember_days'], bridge, scope)
     return {'today': today, 'since': first, 'days': dict(sorted(days.items())), 'skipped': skipped,
             'stats': {s: (n, m, len(ds)) for s, (n, m, ds) in stats.items()}, 'today_sessions': today_sessions,
-            'scope': scope}
+            'scope': scope, 'rewritten': rewritten}
 
 
 def extract_text(day_sessions):
     """One day's scrubbed extract: a `## <source> <id>` section of `<role>: <text>` per session."""
     parts = []
     for session, new in day_sessions:
-        body = '\n\n'.join(f'{role}: {text}' for role, text in new)
-        parts.append(f'## {session.source} {session.id}\n\n{body}\n')
-    return scrub('\n'.join(parts))[0]
+        parts.append(f'## {session.source} {session.id}\n\n{scrub_messages(new)}\n')
+    return '\n'.join(parts)
 
 
 def backfill_dry_run(plan, root):
-    lines = [f"backfill dry run: {plan['since']} .. {(datetime.fromisoformat(plan['today']).date() - timedelta(days=1)).isoformat()}"
-             f" (today excluded: {TODAY_REFUSED})"]
+    if plan['scope']:
+        lines = [f"backfill dry run: {plan['since']} .. {plan['today']} (today included: {plan['scope']} never goes to remember)"]
+    else:
+        lines = [f"backfill dry run: {plan['since']} .. {(datetime.fromisoformat(plan['today']).date() - timedelta(days=1)).isoformat()}"
+                 f" (today excluded: {TODAY_REFUSED})"]
     lines += [f'{s}: {n} sessions, {m} messages, {d} days' for s, (n, m, d) in plan['stats'].items()]
+    lines += [f'{ident}: transcript changed since the last import; all its messages count as new'
+              for ident in plan.get('rewritten', [])]
     lines += [f'skipped: {path}: {why}' for path, why in plan['skipped']]
     chars = sum(len(extract_text(day['sessions'])) for day in plan['days'].values())
     lines.append(f'scout model: {scout_model(root)}')
@@ -1281,12 +1421,58 @@ def _write_history(root, day, text):
         _atomic_write(path, old + sep + text + '\n\n')
 
 
+INGEST_WAIT = 300  # a parallel ingest waits this long for the one running (each append may wait 10 s)
+
+
+@contextlib.contextmanager
+def ingest_lock(root):
+    """sstack's own per-repo lock held for a whole --ingest, so parallel ingests run one after another."""
+    path = paths(root)['repo'] / 'ingest.lock'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as f:
+        _try_flock(f, INGEST_WAIT)
+        yield
+
+
+def import_key(run, day, scope):
+    """The idempotency key one ingested entry carries in its source line: run id, day and scope."""
+    return f'{run.name}/{day}/{scope or "project"}'
+
+
+def _holds_key(root, bridge, day, dest, key):
+    """Whether an entry with this import key is already written where this day may have gone."""
+    mark = f'(import {key})'
+    places = [paths(root)['repo'] / 'history' / f'{day}.md']
+    if dest.startswith('member:'):
+        places.append(scope_path(root, dest))
+        places += sorted(scope_path(root, dest).with_suffix('.archive').glob('*.md'))
+    if bridge.get('store'):
+        places += [Path(bridge['store']) / f'today-{day}.md', Path(bridge['store']) / f'today-{day}.done.md']
+    for place in places:
+        try:
+            if mark in place.read_text(encoding='utf-8'): return True
+        except (OSError, UnicodeDecodeError):
+            continue
+    return False
+
+
 def ingest(root, run):
-    """--ingest: each manifest day's summary into its destination, then the ledger. ([lines], exit code)."""
+    """--ingest: each manifest day's summary into its destination, then the ledger. ([lines], exit code).
+    The whole run holds the ingest lock. Each entry carries its import key, checked in the ledger and
+    the destination first, so a retry after a crash between the write and the ledger only completes
+    the ledger."""
     manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
     days = manifest.get('days') if isinstance(manifest, dict) else None
     if not isinstance(days, dict): raise ValueError(f'{run / "manifest.json"}: no days')
-    done = {(r.get('day'), r.get('sha256'), r.get('dest')) for r in ledger(root)}
+    scope = manifest.get('scope') if isinstance(manifest.get('scope'), str) else None
+    with ingest_lock(root):
+        return _ingest(root, run, days, scope)
+
+
+def _ingest(root, run, days, scope):
+    rows = ledger(root)
+    done = {(r.get('day'), r.get('sha256'), r.get('dest')) for r in rows}
+    keys = {r.get('key') for r in rows if r.get('key')}
     today, bridge, branch = remember_today(), bridge_state(root), _branch(root)
     lines, code = [], 0
     for d in sorted(days):
@@ -1302,15 +1488,24 @@ def ingest(root, run):
                 lines.append(f'{d}: skipped (no SUMMARY: block in {report})'); continue
             sources = [s for s in entry.get('sources', []) if isinstance(s, dict)]
             dest = entry.get('dest') or 'history'
+            if not isinstance(dest, str): raise ValueError('bad manifest entry')
             if dest == 'remember':
                 dest = _destination(d, today, None, bridge, None)[0]  # re-check: done day, bridge, today
             digest = hashlib.sha256(summary.encode('utf-8')).hexdigest()
-            if (d, digest, dest) in done:
+            key = import_key(run, d, scope)
+            if key in keys or (d, digest, dest) in done:
                 lines.append(f'{d}: already imported'); continue
-            pointers = '\n'.join(f"→ source {s.get('source')}:{s.get('id')}" for s in sources)
-            text = summary + ('\n' + pointers if pointers else '')
-            if dest == 'remember':
-                staging_append(bridge['store'], d, f'## 12:00 | {branch}\n{text}')
+            pointer = ', '.join(f"{s.get('source')}:{s.get('id')}" for s in sources)
+            text = f"{summary}\n→ source {pointer or 'unknown'} (import {key})"
+            completed = _holds_key(root, bridge, d, dest, key)
+            if completed:
+                pass  # written by a run that died before its ledger rows: only the ledger is left
+            elif dest == 'remember':
+                try:
+                    staging_append(bridge['store'], d, f'## 12:00 | {branch}\n{text}')
+                except DayConsolidated:  # consolidated between the re-check and the lock
+                    dest = 'history'
+                    _write_history(root, d, text)
             elif dest.startswith('member:'):
                 note(root, text, dest, author='backfill')
             elif dest == 'history':
@@ -1318,9 +1513,11 @@ def ingest(root, run):
             else:
                 raise ValueError(f'unknown destination {dest!r}')
             _append_ledger(root, [{'source': s.get('source'), 'id': s.get('id'), 'marker': s.get('marker'),
-                                   'day': d, 'sha256': digest, 'dest': dest} for s in sources])
-            done.add((d, digest, dest))
-            lines.append(f'{d}: {dest}')
+                                   'day': d, 'sha256': digest, 'dest': dest, 'scope': scope or 'project', 'key': key}
+                                  for s in sources] or [{'day': d, 'sha256': digest, 'dest': dest,
+                                                         'scope': scope or 'project', 'key': key}])
+            done.add((d, digest, dest)); keys.add(key)
+            lines.append(f'{d}: {dest}' + (' (was written; ledger completed)' if completed else ''))
         except OSError as e:
             lines.append(f'{d}: write failed ({e}); not in the ledger'); code = 2
         except (ValueError, KeyError, TypeError, config.ConfigError) as e:
@@ -1331,7 +1528,11 @@ def ingest(root, run):
 def backfill(root, a):
     """The `backfill` command. Returns the exit code."""
     if a.ingest is not None:
-        lines, code = ingest(root, latest_run(root, a.ingest or None))
+        try:
+            lines, code = ingest(root, latest_run(root, a.ingest or None))
+        except TimeoutError:
+            print('sstack-memory: another backfill --ingest is still running; try again when it ends', file=sys.stderr)
+            return 2
         print('\n'.join(lines) if lines else 'nothing to ingest')
         return code
     if a.via and not a.yes: raise config.ConfigError('--via headless needs --yes')
@@ -1434,10 +1635,14 @@ def doctor_check(root):
     cfg = config.load(root)
     options = config.memory(cfg)
     warnings = []
-    repo_dir = dict(config.layers(root)).get('repo')
-    if repo_dir and (path := repo_dir / 'config.toml').is_file():
+    dirs = dict(config.layers(root))
+    if dirs.get('repo') and (path := dirs['repo'] / 'config.toml').is_file():
         if 'memory' in config._read(path) and not config.trusted(root):
             warnings.append(f'ignored: {path} [memory]; add the repo to {config.home_dir() / "repos.txt"}')
+    if dirs.get('local') and (path := dirs['local'] / 'config.toml').is_file():
+        if 'memory' in config._read(path) and config.untrusted_layer('local', dirs['local'], root):
+            warnings.append(f'ignored: {path} [memory]: the file is tracked by git; untrack it '
+                            '(git rm --cached) and add .sstack/local/ to .gitignore')
     if not options['enabled']:
         return 'off', warnings
     install = remember_install()

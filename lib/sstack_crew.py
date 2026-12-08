@@ -370,7 +370,7 @@ def _enabled_layer(root):
         if p.is_file():
             data = tomllib.loads(p.read_text(encoding='utf-8'))
             if isinstance(data.get('crew'), dict) and 'enabled' in data['crew']:
-                if name != 'repo' or config.trusted(root):
+                if not config.untrusted_layer(name, directory, root):
                     layer = name
     return 'environment' if 'SSTACK_CREW' in os.environ else layer
 
@@ -565,8 +565,10 @@ def _note(root, state, args):
     text = sys.stdin.read() if args.text == '-' else args.text
     try:
         print(sstack_memory.note(root, text, 'crew' if args.crew or me == 'captain' else 'member:' + me, author=me))
-    except OSError as exc:  # lock timeout or failed rename: memory's exit 2
-        print(f'sstack-crew: {exc}', file=sys.stderr)
+    except config.ConfigError:
+        raise
+    except Exception as exc:  # lock timeout, failed rename or any memory error: memory's exit 2
+        print(f'sstack-crew: memory: {exc}', file=sys.stderr)
         return 2
     return 0
 
@@ -616,11 +618,15 @@ def _adopt(root, state, cfg, options, adapter, args):
         print('memory off: thread not backfilled; set [memory] enabled = true, then run '
               f'sstack-memory backfill --source t3 --thread {args.thread} --scope member:{args.name}')
         return result
-    import sstack_memory
     argv = ['backfill', '--source', 't3', '--thread', args.thread, '--scope', f'member:{args.name}', '--yes']
-    code = sstack_memory.main(argv + (['--via', args.via] if args.via else []))
+    try:  # the member is adopted either way: a memory error is a warning, never the exit code
+        import sstack_memory
+        code = sstack_memory.main(argv + (['--via', args.via] if args.via else []))
+    except BaseException as exc:
+        if isinstance(exc, KeyboardInterrupt): raise
+        code = f'{exc.__class__.__name__}: {exc}'
     if code:
-        print(f'sstack-crew: backfill exited {code}', file=sys.stderr)
+        print(f'sstack-crew: memory: backfill failed ({code}); the member is adopted', file=sys.stderr)
     return result
 
 

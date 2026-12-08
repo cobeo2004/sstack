@@ -66,5 +66,47 @@ class Scrub(unittest.TestCase):
         self.assertEqual(out.count('[REDACTED:'), 3)
 
 
+class ReviewRound1(unittest.TestCase):
+    """review-1 I1-I3 and the JSON/YAML nit."""
+    SECRET = 'synthetic-' + 'secret-value'
+
+    def test_role_prefix_extract_scrubbed(self):  # I1
+        line = 'APP_' + 'SECRET=' + self.SECRET
+        session = M.Session('pi', 's', None, '2026-12-01', [('user', line)])
+        out = M.extract_text([(session, [('user', line), ('assistant', 'MY_API_' + 'KEY=' + self.SECRET + '\nok')])])
+        self.assertNotIn(self.SECRET, out)
+        self.assertIn('user: APP_SECRET=[REDACTED:env-secret]', out)
+        self.assertIn('assistant: MY_API_KEY=[REDACTED:env-secret]\nok', out)
+
+    def test_quoted_values_redacted_whole(self):  # I2
+        for text, want in (('APP_' + 'SECRET="one two three"', 'APP_SECRET=[REDACTED:env-secret]'),
+                           ("export DB_" + "PASSWORD='a b c' # tail", 'export DB_PASSWORD=[REDACTED:env-secret] # tail'),
+                           ('APP_' + 'TOKEN="unterminated value here', 'APP_TOKEN=[REDACTED:env-secret]'),
+                           ('X_' + 'KEY="a \\" quote" next', 'X_KEY=[REDACTED:env-secret] next')):
+            with self.subTest(text):
+                self.assertEqual(M.scrub(text), (want, {'env-secret': 1}))
+
+    def test_json_and_yaml_forms(self):  # nit
+        key = 'sk-' + 'q' * 48
+        cases = (('{"OPENAI_API_' + 'KEY": "' + key + '", "n": 1}', '{"OPENAI_API_KEY": [REDACTED:env-secret], "n": 1}'),
+                 ('password' + ': hunter2', 'password: [REDACTED:env-secret]'),
+                 ('  db_' + 'password: "two words"', '  db_password: [REDACTED:env-secret]'),
+                 ('"Authorization": "' + 'Bearer ' + 'tok.abc.def"', '"Authorization": "Bearer [REDACTED:bearer-token]"'))
+        for text, want in cases:
+            with self.subTest(text):
+                self.assertEqual(M.scrub(text)[0], want)
+        for near in ('{"name": "value"}', 'PATH=/usr/bin', 'host: example.com', 'see the monkey run'):
+            with self.subTest(near):
+                self.assertEqual(M.scrub(near), (near, {}))
+
+    def test_adversarial_input_linear(self):  # I3: was > 3 s for 300 KB
+        import time
+        for text in ('X' + 'KEY' * 100000, '"' + 'KEY' * 100000, '"a_key" ' * 40000, 'A_KEY=' * 50000,
+                     ('x' * 127 + '_TOKEN ') * 2200 + '=', '\n'.join(['MY_SECRET'] * 30000)):
+            started = time.monotonic()
+            M.scrub(text)
+            self.assertLess(time.monotonic() - started, 1.0, text[:20])
+
+
 if __name__ == '__main__':
     unittest.main()

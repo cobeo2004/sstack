@@ -40,13 +40,19 @@ file is unlinked. Ledger appends hold the lock.
     `pid.stealing.<ourpid>`, re-read it and compare, write our pid, remove the claim. The directory is never removed.
   - No `pid`, no `pid.stealing.*` and the dir ≥ 30 s old: adopt through the `adopt` marker dir
     (`mkdir adopt`; create `pid` exclusively on POSIX, the owner marker on Windows; `rmdir adopt`).
-  - Windows: no liveness check, ever. A numeric `pid` whose dir is ≥ 10 min old → in-place steal without a pid check.
+  - Windows: no liveness check, ever. A numeric `pid` whose dir is ≥ 10 min old → steal without a pid check.
+  - Windows takeover (adopt or steal), once the `adopt` dir or the `pid.stealing.<pid>` claim is ours:
+    rename the whole stale dir to `staging.lock.stale.<12 hex>`, `mkdir` a fresh lock dir, write our marker,
+    remove the stale dir. The stale owner's marker never sits in our dir, so its late `release()` finds
+    nothing of its own and leaves our lock alone. If someone else makes the fresh dir first, they own it.
 - Release = `rmtree` only when our owner marker (and on POSIX our pid) is present.
 - Platform test seam: `_is_windows()`.
 
 `RememberLock(store, name='staging.lock', timeout=10)` is a context manager; a timeout raises `TimeoutError`
 (an `OSError`, so the CLI exits 2) and writes nothing. `staging_append(store, day, text)` takes a
 `YYYY-MM-DD` day and an entry that starts with `## HH:MM |`; anything else is refused before the lock.
+Inside the lock, right before the append, it re-checks `today-<d>.done.md`: when remember has retired the day
+it raises `DayConsolidated` and writes nothing (the staging file never comes back).
 `remember_today()` is the date in `REMEMBER_TZ` when that names a zone, else local.
 
 **Bridge append (A6, recon-2a §2).** Under `staging.lock`: if `today-<d>.md` is non-empty, write `\n`, then the
@@ -101,6 +107,9 @@ case carries a reason string that `status` and doctor print:
 | context budget | notes capped at inject_max_kb with a pointer | R4, R5 |
 | remember consolidation needs claude/codex CLI | dry run says so; files wait in staging until it runs | R10 |
 | untrusted repo enables memory | ignored; doctor WARN | R1 |
+| a git-tracked `.sstack/local/config.toml` enables memory or crew | its `[memory]`/`[crew]` ignored like an untrusted repo layer; doctor WARN | R1 |
+| two bridge runs for one session | the second exits 0 with `skipped: already running` | R6 |
+| two `--ingest` runs at once / a crash between write and ledger | the ingest lock serializes them; the import key stops a second append | R13 |
 | Windows | stdlib lock with no pid takeover; temp+rename; CI job runs the tests | R9 |
 | concurrent notes / bridge writes | lock + atomic rename; tested with parallel processes | R2, R9 |
 
@@ -151,11 +160,16 @@ transcript file is logged (`skipped: bridge off (<reason>)`, `skipped: no transc
 
 The foreground run (`bridge_run`) repeats the checks, then:
 
+0. Claims the session: an `O_EXCL` file `<memory>/<repo_key>/bridge-claims/<sha256(transcript path)[:16]>.claim`
+   holding `<pid> <token>`, made only under `memory.lock` and held for the whole run. A claim is stale after
+   10 min, or on POSIX as soon as its pid is dead (Windows: age only, no pid probe); a stale claim is replaced.
+   A live claim → log `skipped: already running`, return 0. The run removes its own claim (by token) at the end.
 1. Reads this transcript's offset (a line number) from `bridge.json` under `memory.lock`. pi's
    `session_shutdown` fires again on new/resume/fork, so each run sees only messages on later lines.
    An offset past the file's last message (a replaced file) reads it whole.
 2. Extracts user/assistant text with the harness's adapter (below), keeps messages after the offset and
-   scrubs them. Nothing new → logs `skipped: nothing new`, writes nothing.
+   scrubs each message body before it gets its `<role>: ` prefix. Nothing new → logs `skipped: nothing new`,
+   writes nothing.
 3. Writes `<root>/.sstack/runs/memory/<YYYYMMDD-HHMMSS>/` with `transcript.txt`, `brief.md` and the
    `report.md` path.
 4. Calls `sstack_dispatch.main(["scout", "--brief", …, "--report", …, "--title", "sstack memory bridge",
@@ -164,35 +178,53 @@ The foreground run (`bridge_run`) repeats the checks, then:
 5. Takes the text after the report's first `SUMMARY:` (a scout panel: its first `exit 0` member), drops
    lines that start with `#` or match either entry-header regex, and scrubs it. A non-zero exit, a
    crash, no report or no summary → logged, offset kept, nothing written, return 2.
-6. `staging_append(store, remember_today(), "## HH:MM | <branch>\n<summary>")` (time in `REMEMBER_TZ`,
-   else local; branch from `git symbolic-ref --short HEAD`, else the short commit, else `HEAD`). A lock
-   timeout or write error → logged, offset kept, return 2.
-7. Saves the offset (the last summarized line) under `memory.lock`, logs `appended <n> messages to
-   today-<d>.md`, returns 0.
+6. Under `memory.lock`: re-reads the offset; if it changed since step 1 (another run appended), logs
+   `skipped: offset moved while summarizing` and returns 0 without appending. Otherwise
+   `staging_append(store, remember_today(), "## HH:MM | <branch>\n<summary>")` (time in `REMEMBER_TZ`,
+   else local; branch from `git symbolic-ref --short HEAD`, else the short commit, else `HEAD`), then saves
+   the offset (the last summarized line). A lock timeout or write error → logged, offset kept, return 2.
+7. Logs `appended <n> messages to today-<d>.md`, returns 0.
 
 The bridge never touches `now.md`, `*.done.md` or remember's cursors.
 
 ## Scrubbing
 
 `scrub(text) -> (text, {rule: count})` runs before any model sees an extract (bridge and backfill), and
-again over the bridge summary. Each match becomes `[REDACTED:<rule>]`; for a rule with a capture group
-only group 1 (the secret) is replaced, so `API_KEY=` and surrounding words stay. Rules, in order:
+again over the bridge summary and every ingested summary. Extracts are scrubbed one message body at a time,
+before the `<role>: ` prefix goes on, so a secret on a message's first line still starts a line.
+Each match becomes `[REDACTED:<rule>]`; for a rule with a capture group only the secret group is replaced,
+so `API_KEY=` and surrounding words stay. Rules, in order:
 private-key, jwt, aws-access-token, github-pat, github-fine-grained-pat, github-oauth, gitlab-pat,
 slack-bot-token, slack-webhook-url, stripe-access-token, anthropic-api-key, openai-api-key, gcp-api-key,
 npm-access-token, huggingface-access-token (gitleaks, MIT, translated from RE2: a leading `(?i)` becomes
 a scoped `(?i:…)`, every rule runs with `re.ASCII`; notice in [THIRD_PARTY.md](../THIRD_PARTY.md)), then
-sstack's own: `env-secret` (a `NAME=value` line whose name contains KEY, TOKEN, SECRET or PASSWORD/PASSWD,
-optionally `export`ed; the value is replaced), `url-password` (`://user:<pw>@`), `bearer-token`
-(`Authorization: Bearer <token>`, case-insensitive). Notes are stored as typed; the scrub never touches them.
+sstack's own:
+- `env-secret`: `[export ]NAME=value` or `NAME: value` (YAML) at a line start, or `"NAME": value` (JSON)
+  anywhere, where NAME is one identifier token of at most 128 characters (`[A-Za-z_][A-Za-z0-9_.-]*`) that
+  contains KEY, TOKEN, SECRET or PASSWORD/PASSWD in any case. The whole value is replaced: a `"…"` or `'…'`
+  value to its closing quote (spaces included; an unclosed quote runs to the end of the line), else the
+  run of non-space characters. The name test runs in Python on the matched token, so the pattern has no
+  nested repetition and stays linear on any input (300 KB of adversarial text scrubs in well under 1 s).
+  Prose that starts a line with such a word and a colon (`Tokens: 5`) is redacted too; that is the price
+  of catching YAML.
+- `url-password` (`://user:<pw>@`).
+- `bearer-token`: `Authorization: Bearer <token>`, also quoted (`"Authorization": "Bearer <token>"`) or with
+  `=`, case-insensitive.
+
+Notes are stored as typed; the scrub never touches them.
 
 ## Backfill adapters
 
 `sessions(root, sources, since=None, thread=None) -> ([Session], [(path, reason)])`. A `Session` is
-`(source, id, cwd, day, messages[(role, text)], marker)`, user and assistant text only; `day` is the
-local date of its last kept message; `marker` is `<message count>:<sha256(last text)[:12]>`. `since`
-(ISO date) drops older messages and skips files whose mtime is older. `thread` keeps one session id.
+`(source, id, cwd, day, messages[(role, text)], marker, full[(role, text, day)])`, user and assistant text
+only; `day` is the local date of its last kept message; `messages` are those on or after `since`, `full` all
+of them. `marker` is `<count>:<sha256 of the first count messages of full>[:16]` (`message_marker`), over the
+whole transcript so a later, shorter `--since` still matches it. `since` (ISO date) drops older messages and
+skips files whose mtime is older. `thread` keeps one session id.
 A file that can't be read or decoded → `unreadable: <error>`; a file with no JSON object, the wrong
-header or a non-`.jsonl` name → `unknown format`. Both go to the skipped list; neither is fatal.
+header or a non-`.jsonl` name → `unknown format`; a field of an unexpected type (a list where a string or
+object belongs) → `malformed: <error>`, or for T3 `unknown format`. Adapters type-check every field they
+read; a bad entry inside a good file is dropped. All go to the skipped list; none is fatal.
 
 | source | files | belongs to the repo when | dated by | kept |
 |---|---|---|---|---|
@@ -209,22 +241,31 @@ Orca backfill is skipped, unverified.
 ## Backfill command
 
 `sstack-memory backfill` reads past sessions through the adapters above, keeps only what the ledger has not
-imported, and groups them by day (a session belongs to its `day`). It never touches today: sessions whose day
-is today or later are left out (today goes through the live bridge and remember's own hooks), and a `--since`
-that covers only today (`--since 0d`) exits 1 with `today goes through the live bridge`.
+imported, and groups them by day (a session belongs to its `day`). A project backfill never touches today:
+sessions whose day is today or later are left out (today goes through the live bridge and remember's own
+hooks), and a `--since` that covers only today (`--since 0d`) exits 1 with `today goes through the live
+bridge`. T3 threads are dated by `updatedAt`, so a thread touched today is picked up by tomorrow's project
+backfill. A member-scope backfill (`--scope member:<name>`, used by `adopt`) includes today: it writes
+member notes, never remember, and the thread `adopt` just messaged always counts as today.
 
 - `--since Nd|Nw|Nm` (default `[memory] backfill_since`): the first day kept is today − N days (w = 7, m = 30).
 - `--source a,b` (default all five), `--thread ID` (one session id), `--scope member:<name>` (summaries become
   notes in that member's scope, author `backfill`, one note per day; used by crew `adopt`).
-- Ledger filter: for each `(source, id)` the newest ledger row's marker names the last imported message
-  (`<count>:<sha12>`); only messages after the last message with that sha are new. A marker whose message is
-  gone (the file was rewritten) imports the session whole. A session with nothing new is left out.
+- Ledger filter: progress is kept per `(source, id, scope)`, scope `project` (remember or history) or
+  `member:<name>`, so a project import never hides a session from a member backfill and the reverse. The
+  newest matching row's marker `<count>:<hash>` is trusted when the hash of the session's first `count`
+  messages still matches: only `full[count:]` (and on or after `since`) is new. When it does not match (the
+  transcript was rewritten or is shorter) every message counts as new, and the dry run prints
+  `<source> <id>: transcript changed since the last import; all its messages count as new`. A session with
+  nothing new is left out.
 - Destination per day: `member:<name>` when `--scope` is given; else `remember` when the bridge is on, the day
   is one of the last `backfill_remember_days` past days and the store has no `today-<d>.done.md`; else `history`.
 
 **Dry run** (the default) writes nothing and prints, in order:
-1. `backfill dry run: <since> .. <yesterday> (today excluded: today goes through the live bridge)`
-2. one line per requested source: `<source>: <n> sessions, <n> messages, <n> days`
+1. `backfill dry run: <since> .. <yesterday> (today excluded: today goes through the live bridge)`, or with
+   `--scope`, `backfill dry run: <since> .. <today> (today included: member:<name> never goes to remember)`
+2. one line per requested source: `<source>: <n> sessions, <n> messages, <n> days`, then one
+   `transcript changed` line per rewritten session
 3. one `skipped: <path>: <reason>` line per skipped file
 4. `scout model: <harness>/<model> (<route>)`, `scout model: panel <a>, <b>` or `scout model: local`
 5. `estimate: ~<chars/4> input tokens, <days> scout calls (estimate)`
@@ -241,16 +282,24 @@ dispatches itself, at most `rules.max_parallel` at a time, from the repo root wi
 (`SSTACK_MEMORY_BRIDGE`, `SSTACK_REFLECT`, `REMEMBER_NESTED_SUMMARIZER` = 1); each day's dispatch output goes
 to `day-<d>/dispatch.log`. Any failed dispatch → exit 2 (the other days' reports stay).
 
-**`--ingest [RUN]`** (a run dir name or path; default the newest `memory-backfill-*`) handles each manifest
-day in date order:
+**`--ingest [RUN]`** (a run dir name or path; default the newest `memory-backfill-*`) holds sstack's own
+per-repo ingest lock (`<memory>/<repo_key>/ingest.lock`, an flock) for the whole run, so parallel ingests run
+one after another; one that waits more than 300 s exits 2 (`another backfill --ingest is still running`).
+Every entry carries an import key, `<run dir name>/<d>/<scope>` (scope `project` or `member:<name>`), in its
+source line. It handles each manifest day in date order:
 - no report, or a report without a `SUMMARY:` block (a panel report uses its first exit-0 member's report)
   → `<d>: skipped (<reason>)`, ledger unchanged, so a later `--ingest` retries it;
-- a ledger row with the same day, summary sha256 and destination → `<d>: already imported`;
+- a ledger row with the same import key, or the same day, summary sha256 and destination →
+  `<d>: already imported`;
+- the entry text is `<summary>\n→ source <source>:<id>, <source>:<id>… (import <key>)`;
+- when a destination already holds `(import <key>)` (history, the member scope and its archive, the store's
+  `today-<d>.md` / `.done.md`), a run died between the write and the ledger: only the ledger rows are written
+  and the line reads `<d>: <dest> (was written; ledger completed)`;
 - `remember`: re-checked first; a bridge that is now off, a day that is now today or later, or a
   `today-<d>.done.md` that appeared since → `history` instead. Otherwise `staging_append(store, d,
-  "## 12:00 | <branch>\n<summary>\n→ source <source>:<id>…")` under `staging.lock`;
-- `history`: `<summary>\n→ source <source>:<id>…` plus a blank line appended to `history/<d>.md` with
-  `_atomic_write` under the memory lock;
+  "## 12:00 | <branch>\n<text>")` under `staging.lock`; a `.done.md` that appears while it waits for the lock
+  (`DayConsolidated`) → `history` instead;
+- `history`: the text plus a blank line appended to `history/<d>.md` with `_atomic_write` under the memory lock;
 - `member:<name>`: one note with the same text, author `backfill`;
 - each written day appends one ledger row per source session. A write failure (lock timeout, rename) →
   that day is reported, the rest go on, exit 2.
@@ -279,7 +328,10 @@ The summary is the `SUMMARY:` text with header-like lines dropped and scrubbed a
 | context budget | test_memory_recall::Show::test_truncates_with_pointer; SessionStart::test_within_budget |
 | consolidation needs claude/codex CLI | DryRun::test_consolidation_cli_line; test_memory_doctor::test_staging_waiting_warn |
 | untrusted repo enables memory | test_memory_config::test_untrusted_repo_layer_ignored; test_memory_doctor::test_untrusted_warn |
-| Windows | Lock::{test_windows_*}; test_windows (shim); CI windows-latest job |
+| tracked local layer enables memory/crew | test_memory_doctor::Doctor::{test_tracked_local_layer_ignored, test_tracked_local_crew_ignored} |
+| two bridge runs for one session | test_memory_hook::Bridge::{test_overlapping_run_skipped, test_offset_moved_during_dispatch_no_append, test_stale_claim_taken_over} |
+| parallel ingests / crash between write and ledger | test_memory_backfill::ReviewRound1::{test_parallel_ingests_append_once, test_ledger_crash_retry_writes_once, test_ingest_lock_held_exit_2} |
+| Windows | Lock::{test_windows_*} (incl. test_windows_adopted_lock_survives_stale_release); test_windows (shim); CI windows-latest job |
 | concurrent notes / bridge writes | test_memory_concurrency::{test_parallel_notes_all_kept, test_parallel_staging_appends_well_formed} |
 | promote target missing / declined | Promote::{test_missing_page_refused, test_preview_without_yes_writes_nothing} |
 
@@ -291,8 +343,9 @@ The summary is the `SUMMARY:` text with header-like lines dropped and scrubbed a
 `report` is relative to the run dir.
 
 `imported.jsonl` (one JSON object per line, appended under the memory lock): `{"source", "id", "marker",
-"day", "sha256", "dest"}`, where `sha256` is the hex digest of the summary and `dest` is where it actually
-went. `status` reports `last_backfill` as the ledger's modification time.
+"day", "sha256", "dest", "scope", "key"}`, where `sha256` is the hex digest of the summary, `dest` is where it
+actually went, `scope` is `project` or `member:<name>` (the progress key with source and id; a row without it
+counts as `member:<name>` when `dest` is one, else `project`) and `key` is the import key. `status` reports `last_backfill` as the ledger's modification time.
 
 ## Implemented notes and recall details
 

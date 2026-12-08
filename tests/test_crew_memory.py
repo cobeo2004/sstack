@@ -219,6 +219,44 @@ class Adopt(CrewMemoryEnv):
         self.assertIn('adopt supports T3 only', r.stdout)
 
 
+class AdoptReview1(Adopt):
+    """review-1 I10 (malformed T3 metadata, memory errors) and I12 (a thread touched today)."""
+
+    def test_live_thread_backfilled_today(self):  # I12: adopt sends a message first, so updatedAt is now
+        env = self.t3_thread()
+        show = Path(env['FAKE_T3_DIR']) / 'show-thr-x.json'
+        data = json.loads(show.read_text(encoding='utf-8'))
+        data['thread']['updatedAt'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+        show.write_text(json.dumps(data), encoding='utf-8')
+        r = self.adopt(**env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn('nothing new to import', r.stdout)
+        extract = next(M.latest_run(self.root).glob('day-*/extract.md')).read_text(encoding='utf-8')
+        self.assertIn('adopt-user-marker', extract)
+
+    def test_malformed_thread_metadata_adopts(self):  # I10 (Sol's repro)
+        env = self.t3_thread()
+        show = Path(env['FAKE_T3_DIR']) / 'show-thr-x.json'
+        show.write_text(json.dumps({'thread': ['malformed'], 'messages': []}), encoding='utf-8')
+        r = self.adopt(**env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn('Traceback', r.stderr)
+        self.assertIn('skipped: t3 thread thr-x: unknown format', r.stdout)
+        self.assertEqual(crew.read_roster(crew.state_dir(self.root))['members']['eng']['status'], 'live')
+
+    def test_memory_crash_never_changes_exit(self):  # I10: any memory error is a warning
+        shim = self.home / 'shim'
+        shim.mkdir()
+        (shim / 'sitecustomize.py').write_text(
+            f'import sys\nsys.path.insert(0, {str(REPO / "lib")!r})\nimport sstack_memory\n'
+            'def boom(argv=None):\n    raise AttributeError("memory exploded")\n'
+            'sstack_memory.main = boom\n', encoding='utf-8')
+        r = self.adopt(**self.t3_thread(), PYTHONPATH=str(shim))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('sstack-crew: memory: backfill failed (AttributeError: memory exploded)', r.stderr)
+        self.assertNotIn('Traceback', r.stderr)
+
+
 class BriefText(CrewMemoryEnv):
     def test_note_before_turn_end(self):
         self.hire()

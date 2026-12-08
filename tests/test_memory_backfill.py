@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -362,7 +363,7 @@ class Ingest(RunEnv):
         self.assertEqual(lock.call_count, 1)
         self.assertRegex(existing.read_text(encoding='utf-8'),
                          r'\A## 09:00 \| main\nlive entry\n\n## 12:00 \| (main|master)\n'
-                         r'backfilled-summary-marker\n→ source claude:s1\n\Z')
+                         rf'backfilled-summary-marker\n→ source claude:s1 \(import {run.name}/{ago(2)}/project\)\n\Z')
         self.assertFalse((store / f'today-{TODAY}.md').exists())  # never today
         self.assertIsNone(self.history(ago(2)))
 
@@ -372,7 +373,8 @@ class Ingest(RunEnv):
         run, _ = self.write_run()
         self.report(run, ago(2), 'history-summary-marker')
         self.assertEqual(self.ingest(), (0, f'{ago(2)}: history\n'))
-        self.assertEqual(self.history(ago(2)), 'history-summary-marker\n→ source claude:s1\n→ source claude:s2\n\n')
+        self.assertEqual(self.history(ago(2)), f'history-summary-marker\n→ source claude:s1, claude:s2 '
+                                               f'(import {run.name}/{ago(2)}/project)\n\n')
         hits = M.recall(self.root, ['history-summary-marker'], ['history'])
         self.assertEqual([h['source'] for h in hits], ['history'])
 
@@ -435,14 +437,15 @@ class Ingest(RunEnv):
         self.report(run, ago(2), 'member-summary')
         self.assertEqual(self.ingest(), (0, f'{ago(2)}: member:alice\n'))
         text = M.scope_path(self.root, 'member:alice').read_text(encoding='utf-8')
-        self.assertRegex(text, r'\A### \S+ \| backfill \| n-[0-9a-f]{8}\nmember-summary\n→ source claude:s1\n\n\Z')
+        self.assertRegex(text, r'\A### \S+ \| backfill \| n-[0-9a-f]{8}\nmember-summary\n→ source claude:s1 '
+                               rf'\(import {run.name}/{ago(2)}/member:alice\)\n\n\Z')
         self.assertEqual(self.ledger_rows()[0]['dest'], 'member:alice')
 
     def test_write_failure_exit_2_not_in_ledger(self):
         self.claude('s1', ago(2), ['a'])
         run, _ = self.write_run()
         self.report(run, ago(2), 'x')
-        with mock.patch.object(M, '_try_flock', side_effect=TimeoutError('memory lock timeout')):
+        with mock.patch.object(M, '_write_history', side_effect=TimeoutError('memory lock timeout')):
             code, out = self.ingest()
         self.assertEqual(code, 2)
         self.assertIn('write failed', out)
@@ -464,7 +467,8 @@ class Ledger(RunEnv):
         self.assertEqual(len(rows), 1)
         marker = M.sessions(self.root, ['claude'])[0][0].marker
         self.assertEqual(rows[0], {'source': 'claude', 'id': 's1', 'marker': marker, 'day': ago(2), 'dest': 'history',
-                                   'sha256': hashlib.sha256(b'schema-summary').hexdigest()})
+                                   'sha256': hashlib.sha256(b'schema-summary').hexdigest(), 'scope': 'project',
+                                   'key': f'{run.name}/{ago(2)}/project'})
         status = json.loads(self.status_json())
         self.assertIsNotNone(status['last_backfill'])
 
@@ -518,3 +522,143 @@ class Today(RunEnv):
         self.assertEqual(list(json.loads((run / 'manifest.json').read_text(encoding='utf-8'))['days']), [ago(1)])
         self.assertNotIn('today-marker', (run / f'day-{ago(1)}' / 'extract.md').read_text(encoding='utf-8'))
         self.assertFalse((run / f'day-{TODAY}').exists())
+
+
+class ReviewRound1(RunEnv):
+    """review-1 I5, I6, I7, I9, I10, I12."""
+
+    def test_ledger_crash_retry_writes_once(self):  # I5 (Sol's repro)
+        self.claude('s1', ago(2), ['hello'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'unique summary')
+        with mock.patch.object(M, '_append_ledger', side_effect=OSError('disk full')):
+            self.assertEqual(self.ingest()[0], 2)
+        self.assertEqual(self.history(ago(2)).count('unique summary'), 1)
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: history (was written; ledger completed)\n'))
+        self.assertEqual(self.history(ago(2)).count('unique summary'), 1)
+        self.assertEqual([r['key'] for r in self.ledger_rows()], [f'{run.name}/{ago(2)}/project'])
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: already imported\n'))
+
+    def test_parallel_ingests_append_once(self):  # I5: two ingests of one run serialize
+        store = self.bridged()
+        self.claude('s1', ago(2), ['a'])
+        self.claude('s2', ago(9), ['b'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'remember-once'); self.report(run, ago(9), 'history-once')
+        gate, results = threading.Barrier(2), []
+        real = M._ingest
+
+        def slow(*args):  # both threads are inside ingest() before either reads the ledger
+            return real(*args)
+
+        def worker():
+            gate.wait()
+            results.append(M.ingest(self.root, run)[1])
+        with mock.patch.object(M, '_ingest', side_effect=slow):
+            threads = [threading.Thread(target=worker) for _ in range(2)]
+            for t in threads: t.start()
+            for t in threads: t.join()
+        self.assertEqual(results, [0, 0])
+        self.assertEqual((store / f'today-{ago(2)}.md').read_text(encoding='utf-8').count('remember-once'), 1)
+        self.assertEqual(self.history(ago(9)).count('history-once'), 1)
+        self.assertEqual(len(self.ledger_rows()), 2)
+
+    def test_ingest_lock_held_exit_2(self):  # I5: the lock covers the whole run
+        self.claude('s1', ago(2), ['a'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'x')
+        with M.ingest_lock(self.root), mock.patch.object(M, 'INGEST_WAIT', 0.2):
+            code, out, err = self.cli('--ingest')
+        self.assertEqual((code, out), (2, ''))
+        self.assertIn('still running', err)
+        self.assertIsNone(self.history(ago(2)))
+
+    def test_new_messages_uses_count(self):  # I6 (Sol's repro)
+        messages = [('user', 'OK'), ('assistant', 'critical new decision'), ('user', 'OK')]
+        self.assertEqual(M.new_messages(messages, M.message_marker([('user', 'OK')])), messages[1:])
+        self.assertEqual(M.new_messages(messages, M.message_marker(messages)), [])
+        self.assertEqual(M.new_messages(messages, M.message_marker([('user', 'changed')])), messages)  # rewritten
+        self.assertEqual(M.new_messages(messages, None), messages)
+
+    def test_rewritten_transcript_all_new_and_said(self):  # I6: the dry run says why
+        self.claude('s1', ago(3), ['first', 'reply'])
+        run, _ = self.write_run()
+        self.report(run, ago(3), 'imported')
+        self.ingest()
+        self.claude('s1', ago(3), ['edited first', 'reply', 'more'])  # rewritten, not appended
+        _, out, _ = self.cli('--source', 'claude')
+        self.assertIn('claude s1: transcript changed since the last import; all its messages count as new', out.splitlines())
+        self.assertTrue(any(l.startswith(f'{ago(3)}: 1 sessions, 3 messages → history') for l in out.splitlines()), out)
+
+    def test_since_window_moves_marker_still_matches(self):  # I6: the marker covers the whole transcript
+        self.claude('s1', ago(20), ['old'])
+        self.claude('s1', ago(3), ['newer'], append=True)
+        run, _ = self.write_run()
+        self.report(run, ago(3), 'both')
+        self.ingest()
+        _, out, _ = self.cli('--source', 'claude', '--since', '5d')
+        self.assertIn('nothing new to import', out.splitlines())
+        self.assertNotIn('transcript changed', out)
+
+    def test_ledger_keyed_by_scope(self):  # I7 (Sol's repro)
+        self.claude('s1', ago(2), ['hello'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'project-summary')
+        self.ingest()
+        self.assertEqual(M.backfill_plan(self.root, ['claude'])['days'], {})
+        member = M.backfill_plan(self.root, ['claude'], scope='member:eng')['days']
+        self.assertEqual(list(member), [ago(2)])
+        run2, _ = self.write_run('--scope', 'member:eng')
+        self.report(run2, ago(2), 'member-summary')
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: member:eng\n'))
+        self.assertEqual(M.backfill_plan(self.root, ['claude'], scope='member:eng')['days'], {})
+        self.assertEqual(M.backfill_plan(self.root, ['claude'], scope='member:ops')['days'].keys(), {ago(2)})
+        self.assertEqual(M.ledger_scope({'dest': 'member:x'}), 'member:x')  # rows from before the scope field
+        self.assertEqual(M.ledger_scope({'dest': 'history'}), 'project')
+
+    def test_done_appears_inside_lock_goes_to_history(self):  # I9 (Sol's repro)
+        store = self.bridged()
+        self.claude('s1', ago(3), ['a'])
+        run, _ = self.write_run()
+        self.report(run, ago(3), 'raced')
+        acquire = M.RememberLock.acquire
+
+        def consolidate_first(lock):
+            (store / f'today-{ago(3)}.done.md').write_text('consolidated\n', encoding='utf-8')
+            return acquire(lock)
+        with mock.patch.object(M.RememberLock, 'acquire', autospec=True, side_effect=consolidate_first):
+            self.assertEqual(self.ingest(), (0, f'{ago(3)}: history\n'))
+        self.assertFalse((store / f'today-{ago(3)}.md').exists())
+        self.assertIn('raced', self.history(ago(3)))
+        self.assertEqual(self.ledger_rows()[0]['dest'], 'history')
+
+    def test_malformed_t3_and_pi_skipped(self):  # I10 (Sol's repro)
+        d = self.place('t3', 't3-fixture')
+        os.environ['FAKE_T3_DIR'] = str(d)
+        show = d / 'show-thr-a.json'
+        show.write_text(json.dumps({'thread': ['malformed'], 'messages': []}), encoding='utf-8')
+        (d / 'show-thr-old.json').write_text(json.dumps(['not', 'a', 'dict']), encoding='utf-8')
+        found, skipped = M.sessions(self.root, sources=['t3'])
+        self.assertEqual(found, [])
+        self.assertEqual(sorted(p for p, _ in skipped), ['t3 thread thr-a', 't3 thread thr-old'])
+        show.write_text(json.dumps({'thread': {'worktreePath': ['x'], 'updatedAt': {}},
+                                    'messages': [{'role': 'user', 'text': 'kept'}, 'junk', {'role': [], 'text': 1}]}),
+                        encoding='utf-8')
+        found, _ = M.sessions(self.root, sources=['t3'], thread='thr-a')
+        self.assertEqual([(s.cwd, s.messages) for s in found], [(None, [('user', 'kept')])])
+        pi = self.write(self.home, '.pi/agent/sessions/x/bad.jsonl', '\n'.join(json.dumps(o) for o in (
+            {'type': 'session', 'id': ['x'], 'cwd': str(self.root)},
+            {'type': 'message', 'id': 'e1', 'parentId': [], 'message': {'role': 'user', 'content': 'pi-ok'}},
+            {'type': 'message', 'id': 'e2', 'parentId': 'e1', 'message': {'role': 'user', 'content': {'bad': 1}}})) + '\n')
+        found, skipped = M.sessions(self.root, sources=['pi'])
+        self.assertEqual([(s.id, s.messages) for s in found], [('bad', [('user', 'pi-ok')])])
+        self.assertEqual(skipped, [])
+
+    def test_member_scope_includes_today(self):  # I12
+        self.claude('s1', TODAY, ['today-marker'])
+        self.assertEqual(M.backfill_plan(self.root, ['claude'])['days'], {})
+        plan = M.backfill_plan(self.root, ['claude'], scope='member:eng')
+        self.assertEqual(list(plan['days']), [TODAY])
+        _, out, _ = self.cli('--source', 'claude', '--scope', 'member:eng')
+        self.assertIn('(today included: member:eng never goes to remember)', out.splitlines()[0])
+        self.assertIn(f'{TODAY}: 1 sessions, 1 messages → member:eng', out.splitlines())

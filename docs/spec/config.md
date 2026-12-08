@@ -126,7 +126,7 @@ keys commented out, so `load()` output and `sstack-config sync` are unchanged un
 
 ## `[crew]`
 
-`crew(cfg, env)` resolves `enabled` (default false), `start` (manual or auto, default manual), `max_depth` (3), `max_live` (8), `max_pair_messages` (30), and `log_max_mb` (10). Caps are positive integers. `SSTACK_CREW=1` or `0` overrides enabled; other values fail. The entire repo-layer `[crew]` table is ignored unless the repo is trusted; home, local and environment values always count. See [crew.md](crew.md).
+`crew(cfg, env)` resolves `enabled` (default false), `start` (manual or auto, default manual), `max_depth` (3), `max_live` (8), `max_pair_messages` (30), and `log_max_mb` (10). Caps are positive integers. `SSTACK_CREW=1` or `0` overrides enabled; other values fail. The entire repo-layer `[crew]` table is ignored unless the repo is trusted; home, environment and untracked local values always count (a git-tracked `.sstack/local/config.toml` is treated like an untrusted repo layer). See [crew.md](crew.md).
 
 ## Tiers, catalogues and `[decider]`
 
@@ -366,4 +366,4 @@ Dashboard HTTP interface: docs/spec/ui.md.
 
 ## [memory]
 
-Opt-in settings: `enabled` (false), `inject_max_kb` (8), `memory_max_kb` (64), `backfill_since` ("30d"), and `backfill_remember_days` (7). Sizes and days are positive integers; since is a number followed by d, w, or m. `SSTACK_MEMORY=0|1` overrides enabled. Untrusted repository-layer memory settings are ignored; local settings remain effective.
+Opt-in settings: `enabled` (false), `inject_max_kb` (8), `memory_max_kb` (64), `backfill_since` ("30d"), and `backfill_remember_days` (7). Sizes and days are positive integers; since is a number followed by d, w, or m. `SSTACK_MEMORY=0|1` overrides enabled. Untrusted repository-layer memory settings are ignored; local settings remain effective unless `.sstack/local/config.toml` is tracked by git, which drops its `[memory]` and `[crew]` tables like an untrusted repo layer (`untrusted_layer(name, dir, root, data)`, `tracked(path)`).

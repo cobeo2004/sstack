@@ -15,7 +15,9 @@
 | `fire <name>` | `--as <me>` | stops member + its hires (children first), drops them from roster |
 | `disband` | `--as <me>` (captain only) | fires everyone, deletes `roster.json`, keeps the log |
 | `note <text|->` | `--as <me>` `--crew` | `sstack-memory note` into `member:<me>`, or the `crew` scope for the Captain or with `--crew`, author `<me>`; prints the note id. Memory off → exit 3 with memory's one line (`memory off: set [memory] enabled = true`); a memory lock timeout or failed rename → exit 2 |
-| `adopt <name>` | `--thread <id>` `--harness <h>` (both required) `--as <me>` `--via headless` | T3 only (another ADE → exit 5 `adopt supports T3 only`). Under the lock, runs hire's checks (name, reserved `captain`, caller live and `can_hire`, caps → exit 6, live clash, parent cycle) and refuses a thread already on the roster; writes a `live` member with `id` = `address` = the thread id, and a `~/.sstack/crew/members/<name>.md` stub (`harness: <h>`) when no member file resolves. After the lock: sends the identity message (as `send`), then runs `sstack-memory backfill --source t3 --thread <id> --scope member:<name> --yes` (plus `--via headless`), which prints the dispatch line. Memory off → no backfill, one line says how to run it later. Exit = the delivery's |
+| `adopt <name>` | `--thread <id>` `--harness <h>` (both required) `--as <me>` `--via headless` | T3 only (another ADE → exit 5 `adopt supports T3 only`). Under the lock, runs hire's checks (name, reserved `captain`, caller live and `can_hire`, caps → exit 6, live clash, parent cycle) and refuses a thread already on the roster; writes a `live` member with `id` = `address` = the thread id, and a `~/.sstack/crew/members/<name>.md` stub (`harness: <h>`) when no member file resolves. After the lock: sends the identity message (as `send`), then runs `sstack-memory backfill --source t3 --thread <id> --scope member:<name> --yes` (plus `--via headless`), which prints the dispatch line; the member-scope backfill includes today's messages. Any memory error (a
+crash included) prints `sstack-crew: memory: backfill failed (…); the member is adopted` and never changes the
+exit code. Memory off → no backfill, one line says how to run it later. Exit = the delivery's |
 
 Caller identity: `--as` wins; else match `T3CODE_THREAD_ID` / `ORCA_AGENT_SESSION_ID` against roster
 ids; else exit 1 `who are you? pass --as <name>`.
@@ -79,7 +81,9 @@ or cyclic entries, and stops descendants before their parents where possible.
 **Config** `[crew]`: `enabled` false, `start` `"manual"`, `max_depth` 3, `max_live` 8,
 `max_pair_messages` 30, `log_max_mb` 10. Accessor `crew(cfg, env)` → dict incl. `"enabled"`;
 `SSTACK_CREW` in env: `"1"`/`"0"` override, anything else → ConfigError. R31: `load()` drops a
-repo-layer `[crew]` table when `not trusted(root)`.
+repo-layer `[crew]` table when `not trusted(root)`, and a local-layer `[crew]` (and `[memory]`) table when
+`.sstack/local/config.toml` is tracked by git (`git ls-files --error-unmatch`, run only when that file has
+one of those tables); doctor WARNs for both.
 
 **ADE capability** (data-driven, R3): `ades/crew/<adapter-name>.toml` contains top-level `kind = "cli" | "hook" | "none"`; the independently layered `ades/crew/<adapter-name>.md` holds the crew note. Both use home → repo → local precedence over template fallback. A user adapter can provide its own capability file.
 - ades/crew/t3.toml: `kind = "cli"`; `[hire] cmd = ["{cli}","thread","start","--json","--provider",

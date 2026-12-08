@@ -62,6 +62,39 @@ class Doctor(DoctorEnv):
         self.assertTrue(text.startswith('off; ignored: '), text)
         self.assertIn('[memory]; add the repo to', text)
 
+    def test_tracked_local_layer_ignored(self):  # review-1 I11 (Opus's repro)
+        os.environ.pop('SSTACK_MEMORY')
+        path = self.local_cfg('[memory]\nenabled = true\n')
+        import sstack_config as C
+        self.assertTrue(C.memory(C.load(self.root))['enabled'])  # untracked: the user's own layer
+        self.assertEqual(M.enabled_layer(self.root), 'local')
+        subprocess.run(['git', '-C', str(self.root), 'add', '-f', str(path)], check=True)
+        self.assertFalse(C.memory(C.load(self.root))['enabled'])  # tracked: repo-controlled, ignored
+        self.assertEqual(M.enabled_layer(self.root), 'default')
+        status, text = self.check()
+        self.assertEqual(status, 'WARN')
+        self.assertTrue(text.startswith('off; ignored: '), text)
+        self.assertIn('tracked by git', text)
+
+    def test_tracked_local_crew_ignored(self):  # I11: crew had the same gap
+        import sstack_config as C
+        import sstack_crew as crew
+        path = self.local_cfg('[crew]\nenabled = true\n')
+        self.assertTrue(C.crew(C.load(self.root), {})['enabled'])
+        subprocess.run(['git', '-C', str(self.root), 'add', '-f', str(path)], check=True)
+        self.assertFalse(C.crew(C.load(self.root), {})['enabled'])
+        self.assertEqual(crew._enabled_layer(self.root), 'default')
+        with self.assertRaises(doctor.Warn) as ctx:
+            doctor._crew(self.root)
+        self.assertIn('[crew]: the file is tracked by git', str(ctx.exception))
+
+    def test_tracked_check_only_with_trust_tables(self):  # I11: no git call for a plain local layer
+        import sstack_config as C
+        self.local_cfg('[rules]\nmax_parallel = 2\n')
+        with mock.patch.object(C.subprocess, 'run', wraps=C.subprocess.run) as run:
+            C.load(self.root)
+        self.assertFalse([c for c in run.call_args_list if 'ls-files' in c.args[0]])
+
     def test_version_warn(self):
         self.install('remember-0.44'); self.make_store()
         status, text = self.check()

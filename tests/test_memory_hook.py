@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -271,6 +272,69 @@ class Bridge(HookEnv):
             M.bridge_run(self.payload())
         self.assertEqual(self.calls[-1]['transcript'].strip(), 'user: pi-later-marker')
         self.assertEqual(self.today(store).count('## '), 2)
+
+    def test_first_line_secret_scrubbed(self):  # review-1 I1
+        self.bridged()
+        secret = 'synthetic-' + 'secret-value'
+        text = self.transcript.read_text(encoding='utf-8').replace('pi-user-marker', 'MY_API_' + 'KEY=' + secret)
+        self.transcript.write_text(text, encoding='utf-8')
+        with self.dispatch():
+            M.bridge_run(self.payload())
+        self.assertNotIn(secret, self.calls[0]['transcript'])
+        self.assertIn('user: MY_API_KEY=[REDACTED:env-secret]', self.calls[0]['transcript'])
+
+    def test_overlapping_run_skipped(self):  # review-1 I8: a second run while the first summarizes
+        store = self.bridged()
+        nested = []
+        fake = self.dispatch().kwargs['side_effect']
+
+        def first(argv):
+            with mock.patch.dict(os.environ):  # pi fires session_shutdown again meanwhile, from the session
+                for k in M.BRIDGE_GUARD: os.environ.pop(k, None)
+                nested.append(M.bridge_run(self.payload()))
+            return fake(argv)
+        with mock.patch('sstack_dispatch.main', side_effect=first):
+            self.assertEqual(M.bridge_run(self.payload()), 0)
+        self.assertEqual(nested, [0])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.today(store).count('## '), 1)
+        self.assertIn('skipped: already running', self.log())
+        self.assertEqual(list((M.paths(self.root)['repo'] / 'bridge-claims').iterdir()), [])  # released
+
+    def test_offset_moved_during_dispatch_no_append(self):  # I8: re-check under the offset lock
+        store = self.bridged()
+        fake = self.dispatch().kwargs['side_effect']
+        offsets = M.paths(self.root)['repo'] / 'bridge.json'
+
+        def racing(argv):
+            offsets.write_text(json.dumps({str(self.transcript.resolve()): 99}), encoding='utf-8')
+            return fake(argv)
+        with mock.patch('sstack_dispatch.main', side_effect=racing):
+            self.assertEqual(M.bridge_run(self.payload()), 0)
+        self.assertIsNone(self.today(store))
+        self.assertIn('offset moved', self.log())
+
+    def test_stale_claim_taken_over(self):  # I8: a dead run's claim never blocks the bridge
+        store = self.bridged()
+        claim = M._claim_path(self.root, str(self.transcript.resolve()))
+        claim.parent.mkdir(parents=True, exist_ok=True)
+        dead = subprocess.Popen([sys.executable, '-c', 'pass']); dead.wait()
+        claim.write_text(f'{dead.pid} old', encoding='utf-8')
+        if os.name != 'nt':
+            with self.dispatch():
+                self.assertEqual(M.bridge_run(self.payload()), 0)
+            self.assertEqual(self.today(store).count('## '), 1)
+            (store / f'today-{M.remember_today()}.md').unlink()
+            (M.paths(self.root)['repo'] / 'bridge.json').unlink()
+        claim.write_text(f'{os.getpid()} live', encoding='utf-8')  # a live pid: Windows checks age only
+        with mock.patch.object(M, '_is_windows', return_value=True), self.dispatch() as main:
+            self.assertEqual(M.bridge_run(self.payload()), 0)
+        main.assert_not_called()
+        t = time.time() - 601
+        os.utime(claim, (t, t))
+        with mock.patch.object(M, '_is_windows', return_value=True), self.dispatch():
+            self.assertEqual(M.bridge_run(self.payload()), 0)
+        self.assertEqual(self.today(store).count('## '), 1)
 
     def test_no_transcript_logged(self):
         self.bridged()
