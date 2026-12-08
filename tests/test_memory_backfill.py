@@ -1,4 +1,4 @@
-"""Backfill: the per-source transcript adapters (R11, A11) and the backfill command (R10, R12, R13; docs/spec/memory.md)."""
+"""Backfill: the per-source transcript adapters and the backfill command (docs/spec/memory.md)."""
 import contextlib
 import hashlib
 import io

@@ -11,7 +11,7 @@ on `--via headless`) · 3 memory off (prints one line naming `[memory] enabled`)
 | cmd | flags | notes |
 |---|---|---|
 | `status` | `--json` | on/off, layer, store, bridge state + reason, scopes + sizes, last backfill; off → exit 3 |
-| `init` | `--local` (default) \| `--repo` \| `--home` | appends `[memory]\nenabled = true` only if no `[memory]` table exists; checks remember; prints session-start snippets for each harness found (A1); runs while off |
+| `init` | `--local` (default) \| `--repo` \| `--home` | appends `[memory]\nenabled = true` only if no `[memory]` table exists; checks remember; prints session-start snippets for each harness found; runs while off |
 | `note` | `TEXT` (or `-` = stdin), `--scope project\|global\|crew\|member:<name>`, `--replace`, `--as NAME` | verbatim body; refuses (exit 1) a body line that matches the entry-header regex |
 | `show` | `--scope S` (repeatable; default project+global), `--harness claude\|codex\|cursor\|pi`, `--max-kb N` | first line `## sstack memory`; newest first; last 3 history days; on pi/cursor `--harness` adds remember files; pointer line when truncated |
 | `recall` | `TERMS…`, `--source memory,history,ledger,wiki,lessons,remember`, `--json` | case-insensitive AND of terms per line; every hit `<source>:<path>:<line>: text`; exit 0 even with no hits |
@@ -59,7 +59,7 @@ Inside the lock, right before the append, it re-checks `today-<d>.done.md`: when
 it raises `DayConsolidated` and writes nothing (the staging file never comes back).
 `remember_today()` is the date in `REMEMBER_TZ` when that names a zone, else local.
 
-**Bridge append (A6, recon-2a §2).** Under `staging.lock`: if `today-<d>.md` is non-empty, write `\n`, then the
+**Bridge append.** Under `staging.lock`: if `today-<d>.md` is non-empty, write `\n`, then the
 entry `## HH:MM | <branch>\n<summary>\n`, as a plain append. `<d>` = date in `REMEMBER_TZ`, else local. The
 bridge never touches `now.md`, `*.done.md` or remember's cursors. The scout child gets `SSTACK_MEMORY_BRIDGE=1`,
 `SSTACK_REFLECT=1` and `REMEMBER_NESTED_SUMMARIZER=1` (remember's documented no-op switch, `pipeline/spawn_guard.py`),
@@ -152,7 +152,7 @@ counts only for repos in `repos.txt`. Then:
   codex: the same for `~/.codex/hooks.json`; pi: already in the extension; cursor: not wired, the sstack
   start step runs `sstack-memory show --harness cursor`.
 
-`bin/sstack-install` prints none of these (A1). Running `init` twice is safe.
+`bin/sstack-install` prints none of these. Running `init` twice is safe.
 
 ## Session-end bridge
 

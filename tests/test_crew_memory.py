@@ -1,4 +1,4 @@
-"""Crew and memory (R20-R22): `sstack-crew note`, memory in briefs, automatic events, `adopt`."""
+"""Crew and memory: `sstack-crew note`, memory in briefs, automatic events, `adopt`."""
 import json
 import os
 from datetime import datetime, timedelta, timezone

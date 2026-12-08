@@ -63,7 +63,7 @@ def expire_hires(roster):
     return lost
 
 
-# ---- memory (R20-R22): optional, and never the reason a crew command fails ----------------------
+# ---- memory: optional, and never the reason a crew command fails ----------------------
 
 NOTE_LINE = 'Note decisions and handoffs with `sstack-crew note "…" --as {name}` before ending a turn.\n'
 _EVENTS = []  # automatic crew events; main() notes them once every crew lock is released
@@ -586,7 +586,7 @@ def _note(root, state, args):
 
 
 def _adopt(root, state, cfg, options, adapter, args):
-    """Registers an existing T3 thread as a live member (R21), sends it its identity, then
+    """Registers an existing T3 thread as a live member, sends it its identity, then
     backfills the thread into its member scope through sstack-memory's pipeline."""
     _check_name(args.name, args.name)
     if args.name == 'captain':

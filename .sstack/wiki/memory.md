@@ -23,7 +23,7 @@ The contract is `docs/spec/memory.md`; this page is the why and the traps.
 - The bridge's scout child runs with `SSTACK_MEMORY_BRIDGE=1` (our session-start and session-end hooks
   go quiet), `SSTACK_REFLECT=1` (no reflect handoff) and `REMEMBER_NESTED_SUMMARIZER=1` (remember skips
   the child). Drop one and the summarizer summarizes itself.
-- Backfill split (A3): only the last `backfill_remember_days` past days go to remember's staging.
+- Backfill split: only the last `backfill_remember_days` past days go to remember's staging.
   remember's consolidation model dates a backdated `today-<d>.md` from its filename, which is
   nondeterministic, so older days, and any day that already has `today-<d>.done.md`, go to
   `history/` instead. Ingest re-checks `.done.md`, because one can appear between `--yes` and

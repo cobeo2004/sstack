@@ -320,7 +320,7 @@ def staging_append(store, day, text, timeout=None):
     return path
 
 
-# Secret scrub (R14, A7). The first 15 rules are gitleaks' (config/gitleaks.toml, MIT, Copyright (c) 2019
+# Secret scrub. The first 15 rules are gitleaks' (config/gitleaks.toml, MIT, Copyright (c) 2019
 # Zachary Rice; notice in docs/THIRD_PARTY.md), translated from RE2: a leading `(?i)` becomes a scoped
 # `(?i:…)` and every rule runs with re.ASCII. The last 3 are sstack's own. When a rule has a `secret`
 # group (env-secret: whichever of secret/ysecret/jsecret matched; else group 1), only that group is
@@ -676,7 +676,7 @@ def promote(root, ident, page, scope='repo', create=False, summary=None, yes=Fal
             raise
 
 
-# ---- transcript adapters (R11, A11) --------------------------------------------------------------
+# ---- transcript adapters --------------------------------------------------------------
 
 SOURCES = ('t3', 'claude', 'codex', 'cursor', 'pi')
 T3_MESSAGES = 100000  # `thread show --messages N`: large enough for the whole thread
@@ -990,7 +990,7 @@ def sessions(root, sources=SOURCES, since=None, thread=None):
     return out, skipped
 
 
-# ---- session-end bridge (R6, A6): pi/Cursor sessions into remember's staging file --------------
+# ---- session-end bridge: pi/Cursor sessions into remember's staging file --------------
 
 OFF = 'memory off: set [memory] enabled = true'
 BRIDGE_HARNESSES = ('pi', 'cursor')
@@ -1237,7 +1237,7 @@ def _bridge_run(n, root, state, key):
     return 0
 
 
-# ---- backfill (R10, R12, R13, A3): past sessions → per-day scout summaries → remember or history ----
+# ---- backfill: past sessions → per-day scout summaries → remember or history ----
 
 SINCE = re.compile(r'(\d+)([dwm])')
 SINCE_DAYS = {'d': 1, 'w': 7, 'm': 30}
@@ -1643,13 +1643,13 @@ def backfill(root, a):
     return 2 if failed else 0
 
 
-# ---- init (R17, A1) and the doctor check (R16) ---------------------------------------------------
+# ---- init and the doctor check ---------------------------------------------------
 
 HOOK = Path(__file__).resolve().parent.parent / 'bin' / 'sstack-hook'
 REMEMBER_HINT = 'install the remember plugin (remember@claude-plugins-official) for session memory on Claude/Codex'
 HARNESS_MARKS = {'claude': ('.claude', 'claude'), 'codex': ('.codex', 'codex'), 'pi': ('.pi', 'pi'),
                  'cursor': ('.cursor', 'cursor-agent')}
-SNIPPETS = {  # printed by `init`, not by sstack-install (A1); keep in step with skills/sstack/harness-notes/
+SNIPPETS = {  # printed by `init`, not by sstack-install; keep in step with skills/sstack/harness-notes/
     'claude': f"""claude: add to ~/.claude/settings.json under "hooks":
   "SessionStart": [{{"hooks": [{{"type": "command", "command": "{HOOK} session-start --harness claude"}}]}}]""",
     'codex': f"""codex: add to ~/.codex/hooks.json under "hooks" (needs hooks = true under [features] in ~/.codex/config.toml):
