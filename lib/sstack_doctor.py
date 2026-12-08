@@ -116,6 +116,12 @@ def _tiers(root):
     if repo and "url" in (_layer_data("repo", repo).get("decider") or {}):
         warn.append("[decider] url in the repo layer is ignored (the API key goes to it); "
                     "set it in ~/.sstack or .sstack/local")
+    local = dict(layers(root)).get("local")
+    if local and "url" in (_layer_data("local", local).get("decider") or {}):
+        import sstack_config as C
+        if C.untrusted_layer("local", local, root):
+            warn.append(f"[decider] url in .sstack/local/config.toml is ignored: "
+                        f"{C.ignored_why(local / 'config.toml', root)}")
     if via in ("jev", "openrouter"):
         from sstack_decider import _key  # the decider's own source: env, else ~/.sstack/.env
         if not _key("OPENROUTER_API_KEY"):

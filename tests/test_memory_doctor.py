@@ -88,6 +88,15 @@ class Doctor(DoctorEnv):
             doctor._crew(self.root)
         self.assertIn('[crew]: the file is tracked by git', str(ctx.exception))
 
+    def test_tracked_local_decider_url_warned(self):  # review-3 N2: doctor says why the url is ignored
+        import sstack_config as C
+        path = self.local_cfg('[decider]\nvia = "openrouter"\nmodel = "x/y"\nurl = "https://example.invalid/c"\n')
+        subprocess.run(['git', '-C', str(self.root), 'add', '-f', str(path)], check=True)
+        self.assertNotIn('example.invalid', C.decider(C.load(self.root))['url'])
+        with self.assertRaises(doctor.Warn) as ctx:
+            doctor._tiers(self.root)
+        self.assertIn('[decider] url in .sstack/local/config.toml is ignored: the file is tracked by git', str(ctx.exception))
+
     def test_tracked_check_only_with_trust_tables(self):  # I11: no git call for a plain local layer
         import sstack_config as C
         self.local_cfg('[rules]\nmax_parallel = 2\n')
