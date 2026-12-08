@@ -220,6 +220,10 @@ class RunEnv(BackfillEnv):
     def ledger_rows(self):
         return M.ledger(self.root)
 
+    def rid(self, run):
+        """The manifest's run id, the first part of every import key the run writes."""
+        return json.loads((run / 'manifest.json').read_text(encoding='utf-8'))['run_id']
+
     def history(self, day):
         path = M.paths(self.root)['repo'] / 'history' / f'{day}.md'
         return path.read_text(encoding='utf-8') if path.exists() else None
@@ -363,7 +367,7 @@ class Ingest(RunEnv):
         self.assertEqual(lock.call_count, 1)
         self.assertRegex(existing.read_text(encoding='utf-8'),
                          r'\A## 09:00 \| main\nlive entry\n\n## 12:00 \| (main|master)\n'
-                         rf'backfilled-summary-marker\n→ source claude:s1 \(import {run.name}/{ago(2)}/project\)\n\Z')
+                         rf'backfilled-summary-marker\n→ source claude:s1 \(import {self.rid(run)}/{ago(2)}/project\)\n\Z')
         self.assertFalse((store / f'today-{TODAY}.md').exists())  # never today
         self.assertIsNone(self.history(ago(2)))
 
@@ -374,7 +378,7 @@ class Ingest(RunEnv):
         self.report(run, ago(2), 'history-summary-marker')
         self.assertEqual(self.ingest(), (0, f'{ago(2)}: history\n'))
         self.assertEqual(self.history(ago(2)), f'history-summary-marker\n→ source claude:s1, claude:s2 '
-                                               f'(import {run.name}/{ago(2)}/project)\n\n')
+                                               f'(import {self.rid(run)}/{ago(2)}/project)\n\n')
         hits = M.recall(self.root, ['history-summary-marker'], ['history'])
         self.assertEqual([h['source'] for h in hits], ['history'])
 
@@ -438,7 +442,7 @@ class Ingest(RunEnv):
         self.assertEqual(self.ingest(), (0, f'{ago(2)}: member:alice\n'))
         text = M.scope_path(self.root, 'member:alice').read_text(encoding='utf-8')
         self.assertRegex(text, r'\A### \S+ \| backfill \| n-[0-9a-f]{8}\nmember-summary\n→ source claude:s1 '
-                               rf'\(import {run.name}/{ago(2)}/member:alice\)\n\n\Z')
+                               rf'\(import {self.rid(run)}/{ago(2)}/member:alice\)\n\n\Z')
         self.assertEqual(self.ledger_rows()[0]['dest'], 'member:alice')
 
     def test_write_failure_exit_2_not_in_ledger(self):
@@ -468,7 +472,7 @@ class Ledger(RunEnv):
         marker = M.sessions(self.root, ['claude'])[0][0].marker
         self.assertEqual(rows[0], {'source': 'claude', 'id': 's1', 'marker': marker, 'day': ago(2), 'dest': 'history',
                                    'sha256': hashlib.sha256(b'schema-summary').hexdigest(), 'scope': 'project',
-                                   'key': f'{run.name}/{ago(2)}/project'})
+                                   'key': f'{self.rid(run)}/{ago(2)}/project'})
         status = json.loads(self.status_json())
         self.assertIsNotNone(status['last_backfill'])
 
@@ -536,7 +540,7 @@ class ReviewRound1(RunEnv):
         self.assertEqual(self.history(ago(2)).count('unique summary'), 1)
         self.assertEqual(self.ingest(), (0, f'{ago(2)}: history (was written; ledger completed)\n'))
         self.assertEqual(self.history(ago(2)).count('unique summary'), 1)
-        self.assertEqual([r['key'] for r in self.ledger_rows()], [f'{run.name}/{ago(2)}/project'])
+        self.assertEqual([r['key'] for r in self.ledger_rows()], [f'{self.rid(run)}/{ago(2)}/project'])
         self.assertEqual(self.ingest(), (0, f'{ago(2)}: already imported\n'))
 
     def test_parallel_ingests_append_once(self):  # I5: two ingests of one run serialize
@@ -662,3 +666,75 @@ class ReviewRound1(RunEnv):
         _, out, _ = self.cli('--source', 'claude', '--scope', 'member:eng')
         self.assertIn('(today included: member:eng never goes to remember)', out.splitlines()[0])
         self.assertIn(f'{TODAY}: 1 sessions, 1 messages → member:eng', out.splitlines())
+
+
+class ReviewRound2(RunEnv):
+    """review-2 Sol 2, Sol 3, Opus F3."""
+
+    def test_import_key_uses_manifest_run_id(self):  # Sol 2: worktrees sharing the store, equal run names
+        self.claude('s1', ago(2), ['first'])
+        tree = self.root.parent / 'wt'
+        subprocess.run(['git', '-C', str(self.root), 'worktree', 'add', '-q', str(tree)], check=True)
+        with mock.patch.object(M.time, 'strftime', return_value='20261208-120000'):
+            run1, _ = self.write_run()
+            self.report(run1, ago(2), 'summary-one')
+            self.assertEqual(self.ingest(), (0, f'{ago(2)}: history\n'))
+            self.claude('s2', ago(2), ['second'])
+            plan = M.backfill_plan(tree, ['claude'])
+            run2, _ = M.backfill_write(plan, tree)
+        self.assertEqual(run2.name, run1.name)
+        self.assertRegex(self.rid(run1), r'\A[0-9a-f]{32}\Z')
+        self.assertNotEqual(self.rid(run1), self.rid(run2))
+        self.report(run2, ago(2), 'summary-two')
+        self.assertEqual(M.ingest(tree, run2), ([f'{ago(2)}: history'], 0))
+        self.assertIn('summary-two', self.history(ago(2)))
+        self.assertEqual(self.ledger_rows()[-1]['key'], f'{self.rid(run2)}/{ago(2)}/project')
+
+    def test_old_manifest_key_falls_back_to_repo_and_name(self):
+        self.claude('s1', ago(2), ['a'])
+        run, _ = self.write_run()
+        manifest = json.loads((run / 'manifest.json').read_text(encoding='utf-8'))
+        del manifest['run_id']
+        (run / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+        self.report(run, ago(2), 'legacy')
+        self.ingest()
+        self.assertEqual(self.ledger_rows()[0]['key'], f'{M.crew.repo_key(self.root)}/{run.name}/{ago(2)}/project')
+
+    def test_partial_ledger_retry_completes_missing_rows(self):  # Sol 3
+        self.claude('s1', ago(2), ['one'])
+        self.claude('s2', ago(2), ['two'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'two-sessions')
+        real = M._append_ledger
+
+        def first_row_then_crash(root, rows):
+            real(root, rows[:1])
+            raise OSError('disk full')
+        with mock.patch.object(M, '_append_ledger', side_effect=first_row_then_crash):
+            self.assertEqual(self.ingest()[0], 2)
+        self.assertEqual([r['id'] for r in self.ledger_rows()], ['s1'])
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: history (was written; ledger completed)\n'))
+        self.assertEqual(sorted(r['id'] for r in self.ledger_rows()), ['s1', 's2'])
+        self.assertEqual(self.history(ago(2)).count('two-sessions'), 1)
+        self.assertEqual(M.backfill_plan(self.root, ['claude'])['days'], {})
+        self.assertEqual(self.ingest(), (0, f'{ago(2)}: already imported\n'))
+
+    def test_second_run_over_same_sessions_skipped(self):  # Opus F3
+        self.claude('s1', ago(3), ['a'])
+        run1, _ = self.write_run()
+        run2, _ = self.write_run()
+        self.report(run1, ago(3), 'report A'); self.report(run2, ago(3), 'report B')
+        self.assertEqual(self.ingest(run1), (0, f'{ago(3)}: history\n'))
+        self.assertEqual(self.ingest(run2), (0, f'{ago(3)}: already imported (its sessions are in the ledger)\n'))
+        self.assertNotIn('report B', self.history(ago(3)))
+        self.assertEqual(len(self.ledger_rows()), 1)
+
+    def test_older_run_never_regresses_marker(self):  # Opus F3: ingesting an older run after a newer one
+        self.claude('s1', ago(3), ['a'])
+        run1, _ = self.write_run()
+        self.claude('s1', ago(3), ['b', 'c'], append=True)
+        run2, _ = self.write_run()
+        self.report(run1, ago(3), 'older'); self.report(run2, ago(3), 'newer')
+        self.assertEqual(self.ingest(run2), (0, f'{ago(3)}: history\n'))
+        self.assertEqual(self.ingest(run1)[1], f'{ago(3)}: already imported (its sessions are in the ledger)\n')
+        self.assertEqual(M.backfill_plan(self.root, ['claude'])['days'], {})

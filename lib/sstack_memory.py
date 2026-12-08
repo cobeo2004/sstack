@@ -186,10 +186,17 @@ class RememberLock:
             return False  # another acquirer saw the gap and owns the lock now
         finally:
             shutil.rmtree(stale, ignore_errors=True)
+        return self._own_fresh()
+
+    def _own_fresh(self):
+        """Write our marker (and pid) into a dir we just made. False when it vanished meanwhile (a stale
+        owner's release rmdir'd it while still empty): the caller polls again."""
         try:
             self._own()
         except OSError:
-            shutil.rmtree(self.dir, ignore_errors=True)
+            with contextlib.suppress(OSError): (self.dir / self.marker).unlink()
+            self._drop_rest()
+            if not self.dir.exists(): return False
             raise
         return True
 
@@ -247,23 +254,28 @@ class RememberLock:
             except FileExistsError:
                 if self._takeover(): return self
             else:
-                try:
-                    self._own()
-                except OSError:
-                    shutil.rmtree(self.dir, ignore_errors=True)
-                    raise
-                return self
+                if self._own_fresh(): return self
             if time.monotonic() >= deadline: raise TimeoutError(f'{self.dir} is held')
             time.sleep(.05)
 
     def release(self):
-        if not (self.dir / self.marker).exists(): return
+        """Remove only what is ours, never the dir's contents wholesale: our marker (gone means a
+        successor replaced the dir, so stop), our POSIX pid file, then rmdir, which fails harmlessly
+        when a successor's or remember's files are inside."""
+        try:
+            (self.dir / self.marker).unlink()
+        except OSError:
+            return
+        self._drop_rest()
+
+    def _drop_rest(self):
         if not _is_windows():
             try:
-                if (self.dir / 'pid').read_text(encoding='utf-8').strip() != str(os.getpid()): return
+                if (self.dir / 'pid').read_text(encoding='utf-8').strip() == str(os.getpid()):
+                    (self.dir / 'pid').unlink()
             except OSError:
-                return
-        shutil.rmtree(self.dir, ignore_errors=True)
+                pass
+        with contextlib.suppress(OSError): os.rmdir(self.dir)
 
     def __enter__(self):
         return self.acquire()
@@ -311,18 +323,47 @@ def staging_append(store, day, text, timeout=None):
 # Secret scrub (R14, A7). The first 15 rules are gitleaks' (config/gitleaks.toml, MIT, Copyright (c) 2019
 # Zachary Rice; notice in docs/THIRD_PARTY.md), translated from RE2: a leading `(?i)` becomes a scoped
 # `(?i:…)` and every rule runs with re.ASCII. The last 3 are sstack's own. When a rule has a `secret`
-# group (else group 1), only that group is replaced; otherwise the whole match is. A rule listed in
-# SCRUB_NAMES redacts only when its `name` group passes that check.
+# group (env-secret: whichever of secret/ysecret/jsecret matched; else group 1), only that group is
+# replaced; otherwise the whole match is. A rule listed in SCRUB_NAMES redacts only when that check
+# passes.
 _END = r'''(?:[\x60'"\s;]|\\[nr]|$)'''
-# env-secret: `[export ]NAME=value`, `NAME: value` (YAML) at a line start, or `"NAME": value` (JSON)
-# anywhere. The name is one bounded identifier token (no nested repetition, so matching stays linear
-# however long the line) and the KEY/TOKEN/SECRET/PASSWORD test runs in Python. A quoted value is
-# taken whole, spaces included, to its closing quote or the end of the line.
+# env-secret has three forms, each with its own value rule. The name is one bounded identifier token
+# (no nested repetition, so matching stays linear however long the line) and the name test runs in
+# Python. A quoted value is taken whole, spaces included, to its closing quote or the end of the line.
+# - `[export ]NAME=value` at a line start: the value is the quoted string or the whole non-space run.
+# - `"NAME": value` (JSON) anywhere: an unquoted value stops at `,` `]` `}` too.
+# - `[- ]NAME: value` (YAML) at a line start, only when the value is the last token on the line (an
+#   optional ` # comment` may follow) and KEY/TOKEN/SECRET/PASSWORD is a word of the name (it starts
+#   the name, follows `_` `-` `.`, or starts a camelCase word), so "Key: the main point" and
+#   "Monkey: banana" are prose, not secrets.
 _IDENT = r'[A-Za-z_][A-Za-z0-9_.-]{0,127}(?![A-Za-z0-9_.-])'
-_VALUE = r'''(?P<secret>"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|[^\s"',;}\]]+)'''
-_ENV = (r'(?:^[ \t]*(?:export[ \t]+)?(?P<name>' + _IDENT + r')[ \t]*[=:]'
-        r'|"(?P<jname>' + _IDENT + r')"[ \t]*:)[ \t]*' + _VALUE)
+_QUOTED = r'''"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?'''
+_ENV = (r'^[ \t]*(?:export[ \t]+)?(?P<name>' + _IDENT + r')[ \t]*=[ \t]*(?P<secret>' + _QUOTED + r'|\S+)'
+        r'|^[ \t]*(?:-[ \t]+)?(?P<yname>' + _IDENT + r')[ \t]*:[ \t]*(?P<ysecret>' + _QUOTED + r'|\S+)'
+        r'(?=(?:[ \t]+#[^\n]*)?[ \t]*$)'
+        r'|"(?P<jname>' + _IDENT + r')"[ \t]*:[ \t]*(?P<jsecret>' + _QUOTED + r'''|[^\s"',;}\]]+)''')
 SECRET_NAME = re.compile(r'KEY|TOKEN|SECRET|PASSW(?:OR)?D', re.I)
+_NAME_WORD = re.compile(r'(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D)S?\d*', re.I)
+
+
+def _secret_words(name):
+    """True when KEY/TOKEN/SECRET/PASSWORD (plural, trailing digits allowed) is a whole word of name,
+    split on `_` `-` `.` and camelCase: api_key, GITHUB_TOKEN, apiKey, password1; not Monkey, Keyboard."""
+    words = re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+', name)
+    joined = []  # rejoin trailing digits/plural so 'password1' and 'TOKENS' stay one word
+    for w in words:
+        if joined and w.isdigit(): joined[-1] += w
+        else: joined.append(w)
+    return any(_NAME_WORD.fullmatch(w) for w in joined)
+
+
+def _env_check(m):
+    value = m.group('secret') or m.group('ysecret') or m.group('jsecret') or ''
+    if value.startswith('[REDACTED:'): return False
+    if m.group('yname') is not None: return _secret_words(m.group('yname'))
+    return bool(SECRET_NAME.search(m.group('name') or m.group('jname') or ''))
+
+
 SCRUB_RULES = [(name, re.compile(rx, re.ASCII | re.M)) for name, rx in (
     ('private-key', r'(?i:-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----)'),
     ('jwt', r'\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9\/\\_-]{17,}\.(?:[a-zA-Z0-9\/\\_-]{10,}={0,2})?)' + _END),
@@ -344,20 +385,22 @@ SCRUB_RULES = [(name, re.compile(rx, re.ASCII | re.M)) for name, rx in (
     ('url-password', r'://[^/\s:@]+:([^/\s@]+)@'),
     ('bearer-token', r'''(?i:authorization)["']?[ \t]*[:=][ \t]*["']?(?i:bearer)[ \t]+([^\s"']+)'''),
 )]
-SCRUB_NAMES = {'env-secret': lambda m: bool(SECRET_NAME.search(m.group('name') or m.group('jname') or ''))}
+SCRUB_NAMES = {'env-secret': _env_check}
+_SECRET_GROUPS = ('secret', 'ysecret', 'jsecret')
 
 
 def scrub(text):
     """(text with every secret replaced by [REDACTED:<rule>], {rule: count})."""
     counts = {}
     for name, rx in SCRUB_RULES:
-        group = rx.groupindex.get('secret', 1) if rx.groups else None
+        groups = [g for g in _SECRET_GROUPS if g in rx.groupindex] or ([1] if rx.groups else [])
         check = SCRUB_NAMES.get(name)
 
-        def sub(m, name=name, group=group, check=check):
+        def sub(m, name=name, groups=groups, check=check):
             if check and not check(m): return m.group(0)
             counts[name] = counts.get(name, 0) + 1
-            if group is not None and m.group(group) is not None:
+            group = next((g for g in groups if m.group(g) is not None), None)
+            if group is not None:
                 return m.group(0)[:m.start(group) - m.start()] + f'[REDACTED:{name}]' + m.group(0)[m.end(group) - m.start():]
             return f'[REDACTED:{name}]'
         text = rx.sub(sub, text)
@@ -1165,17 +1208,30 @@ def _bridge_run(n, root, state, key):
         return 2
     day = remember_today()
     entry = f"## {remember_now().strftime('%H:%M')} | {_branch(n.get('cwd') or root)}\n{summary}"
+    # The offset is checked under memory.lock, the staging append (which may wait on remember's
+    # staging.lock) runs outside it so no other repo's writes stall behind it, and the offset is
+    # advanced under memory.lock again only if still unchanged. The per-session claim serializes
+    # bridge runs across the gap.
     try:
-        with locked(root):  # append only if no other run moved the offset meanwhile, then advance it
-            offsets = _offsets(root)
-            if offsets.get(key, 0) != first:
+        with locked(root):
+            if _offsets(root).get(key, 0) != first:
                 bridge_log(root, 'skipped: offset moved while summarizing (another run appended)', echo=False)
                 return 0
-            staging_append(state['store'], day, entry)
-            offsets[key] = new[-1][0]
-            _atomic_write(paths(root)['repo'] / 'bridge.json', json.dumps(offsets, indent=1, sort_keys=True) + '\n')
+        staging_append(state['store'], day, entry)
     except (OSError, DayConsolidated) as e:
         bridge_log(root, f'staging append failed ({e}); offset kept', echo=False)
+        return 2
+    try:
+        with locked(root):
+            offsets = _offsets(root)
+            if offsets.get(key, 0) != first:
+                bridge_log(root, 'offset moved after the append (another run); offset left as is', echo=False)
+                return 0
+            offsets[key] = new[-1][0]
+            _atomic_write(paths(root)['repo'] / 'bridge.json', json.dumps(offsets, indent=1, sort_keys=True) + '\n')
+    except OSError as e:
+        bridge_log(root, f'appended to today-{day}.md but the offset was not saved ({e}); '
+                         'the next session end may bridge these messages again', echo=False)
         return 2
     bridge_log(root, f'appended {len(new)} messages to today-{day}.md', echo=False)
     return 0
@@ -1347,7 +1403,8 @@ def _backfill_dir(root):
 def backfill_write(plan, root):
     """--yes: the run dir with each day's extract and brief plus manifest.json; returns (run, [(day, argv)])."""
     run = _backfill_dir(root)
-    manifest, calls = {'days': {}, 'scope': plan['scope'], 'since': plan['since']}, []
+    manifest = {'days': {}, 'scope': plan['scope'], 'since': plan['since'], 'run_id': uuid.uuid4().hex}
+    calls = []
     for d, day in plan['days'].items():
         folder = run / f'day-{d}'
         folder.mkdir()
@@ -1434,9 +1491,10 @@ def ingest_lock(root):
         yield
 
 
-def import_key(run, day, scope):
-    """The idempotency key one ingested entry carries in its source line: run id, day and scope."""
-    return f'{run.name}/{day}/{scope or "project"}'
+def import_key(root, run, run_id, day, scope):
+    """The idempotency key one ingested entry carries in its source line: the manifest's random run id
+    (a manifest from before it: `<repo key>/<run dir name>`), day and scope."""
+    return f'{run_id or crew.repo_key(root) + "/" + run.name}/{day}/{scope or "project"}'
 
 
 def _holds_key(root, bridge, day, dest, key):
@@ -1465,14 +1523,30 @@ def ingest(root, run):
     days = manifest.get('days') if isinstance(manifest, dict) else None
     if not isinstance(days, dict): raise ValueError(f'{run / "manifest.json"}: no days')
     scope = manifest.get('scope') if isinstance(manifest.get('scope'), str) else None
+    run_id = manifest.get('run_id')
+    run_id = run_id if isinstance(run_id, str) and re.fullmatch(r'[0-9a-f]{32}', run_id) else None
     with ingest_lock(root):
-        return _ingest(root, run, days, scope)
+        return _ingest(root, run, days, scope, run_id)
 
 
-def _ingest(root, run, days, scope):
+def _marker_count(marker):
+    try:
+        return int(marker.split(':', 1)[0]) if isinstance(marker, str) else None
+    except ValueError:
+        return None
+
+
+def _covers(have, want):
+    """Whether the ledger's marker `have` already covers a manifest source's marker `want`: it counts
+    more messages, or the same messages with the same prefix hash."""
+    h, w = _marker_count(have), _marker_count(want)
+    if h is None or w is None: return False
+    return h > w or (h == w and have == want)
+
+
+def _ingest(root, run, days, scope, run_id=None):
     rows = ledger(root)
-    done = {(r.get('day'), r.get('sha256'), r.get('dest')) for r in rows}
-    keys = {r.get('key') for r in rows if r.get('key')}
+    target = scope or 'project'
     today, bridge, branch = remember_today(), bridge_state(root), _branch(root)
     lines, code = [], 0
     for d in sorted(days):
@@ -1492,12 +1566,23 @@ def _ingest(root, run, days, scope):
             if dest == 'remember':
                 dest = _destination(d, today, None, bridge, None)[0]  # re-check: done day, bridge, today
             digest = hashlib.sha256(summary.encode('utf-8')).hexdigest()
-            key = import_key(run, d, scope)
-            if key in keys or (d, digest, dest) in done:
-                lines.append(f'{d}: already imported'); continue
+            key = import_key(root, run, run_id, d, scope)
+            # Idempotence is per source row: rows this entry already wrote (by key, or the older
+            # day/sha/dest tuple) mean the summary is written; a source the ledger already covers
+            # for this scope (another run imported the same messages) gets no row and no summary.
+            mine = [r for r in rows if (r.get('key') == key if r.get('key') else
+                                        (r.get('day'), r.get('sha256'), r.get('dest')) == (d, digest, dest))]
+            present = {(r.get('source'), r.get('id')) for r in mine}
+            last = {}
+            for r in rows:
+                if ledger_scope(r) == target: last[(r.get('source'), r.get('id'))] = r.get('marker')
+            missing = [s for s in sources if (s.get('source'), s.get('id')) not in present
+                       and not _covers(last.get((s.get('source'), s.get('id'))), s.get('marker'))]
+            if (mine and not missing) or (sources and not missing):
+                lines.append(f'{d}: already imported' + ('' if mine else ' (its sessions are in the ledger)')); continue
             pointer = ', '.join(f"{s.get('source')}:{s.get('id')}" for s in sources)
             text = f"{summary}\n→ source {pointer or 'unknown'} (import {key})"
-            completed = _holds_key(root, bridge, d, dest, key)
+            completed = bool(mine) or _holds_key(root, bridge, d, dest, key)
             if completed:
                 pass  # written by a run that died before its ledger rows: only the ledger is left
             elif dest == 'remember':
@@ -1512,11 +1597,11 @@ def _ingest(root, run, days, scope):
                 _write_history(root, d, text)
             else:
                 raise ValueError(f'unknown destination {dest!r}')
-            _append_ledger(root, [{'source': s.get('source'), 'id': s.get('id'), 'marker': s.get('marker'),
-                                   'day': d, 'sha256': digest, 'dest': dest, 'scope': scope or 'project', 'key': key}
-                                  for s in sources] or [{'day': d, 'sha256': digest, 'dest': dest,
-                                                         'scope': scope or 'project', 'key': key}])
-            done.add((d, digest, dest)); keys.add(key)
+            new_rows = [{'source': s.get('source'), 'id': s.get('id'), 'marker': s.get('marker'),
+                         'day': d, 'sha256': digest, 'dest': dest, 'scope': target, 'key': key}
+                        for s in missing] or [{'day': d, 'sha256': digest, 'dest': dest, 'scope': target, 'key': key}]
+            _append_ledger(root, new_rows)
+            rows += new_rows
             lines.append(f'{d}: {dest}' + (' (was written; ledger completed)' if completed else ''))
         except OSError as e:
             lines.append(f'{d}: write failed ({e}); not in the ledger'); code = 2
@@ -1641,8 +1726,7 @@ def doctor_check(root):
             warnings.append(f'ignored: {path} [memory]; add the repo to {config.home_dir() / "repos.txt"}')
     if dirs.get('local') and (path := dirs['local'] / 'config.toml').is_file():
         if 'memory' in config._read(path) and config.untrusted_layer('local', dirs['local'], root):
-            warnings.append(f'ignored: {path} [memory]: the file is tracked by git; untrack it '
-                            '(git rm --cached) and add .sstack/local/ to .gitignore')
+            warnings.append(f'ignored: {path} [memory]: {config.ignored_why(path, root)}')
     if not options['enabled']:
         return 'off', warnings
     install = remember_install()

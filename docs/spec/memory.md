@@ -43,9 +43,13 @@ file is unlinked. Ledger appends hold the lock.
   - Windows: no liveness check, ever. A numeric `pid` whose dir is ≥ 10 min old → steal without a pid check.
   - Windows takeover (adopt or steal), once the `adopt` dir or the `pid.stealing.<pid>` claim is ours:
     rename the whole stale dir to `staging.lock.stale.<12 hex>`, `mkdir` a fresh lock dir, write our marker,
-    remove the stale dir. The stale owner's marker never sits in our dir, so its late `release()` finds
-    nothing of its own and leaves our lock alone. If someone else makes the fresh dir first, they own it.
-- Release = `rmtree` only when our owner marker (and on POSIX our pid) is present.
+    `rmtree` the stale dir (it was renamed away by us, so it is ours to delete). The stale owner's marker
+    never sits in our dir, so its late `release()` finds nothing of its own and leaves our lock alone. If
+    someone else makes the fresh dir first, they own it.
+- Release never deletes the dir's contents wholesale: unlink our owner marker (already gone → a successor
+  replaced the dir: stop), on POSIX unlink `pid` when it holds our pid, then `os.rmdir` the dir, which fails
+  harmlessly when a successor's or remember's files are inside. A fresh dir that vanished before our marker
+  went in (a stale owner's `rmdir` of it while empty) → poll again.
 - Platform test seam: `_is_windows()`.
 
 `RememberLock(store, name='staging.lock', timeout=10)` is a context manager; a timeout raises `TimeoutError`
@@ -107,9 +111,11 @@ case carries a reason string that `status` and doctor print:
 | context budget | notes capped at inject_max_kb with a pointer | R4, R5 |
 | remember consolidation needs claude/codex CLI | dry run says so; files wait in staging until it runs | R10 |
 | untrusted repo enables memory | ignored; doctor WARN | R1 |
-| a git-tracked `.sstack/local/config.toml` enables memory or crew | its `[memory]`/`[crew]` ignored like an untrusted repo layer; doctor WARN | R1 |
+| a git-tracked `.sstack/local/config.toml` enables memory or crew, or sets `[decider] url` | its `[memory]`/`[crew]` and `[decider] url` ignored like an untrusted repo layer; doctor WARN. git can't tell (missing, timeout, corrupt index) → treated as tracked, doctor WARNs `could not check whether .sstack/local/config.toml is tracked` | R1 |
+| a git-tracked `.sstack/local/crew/members/captain.md` in a repo not in repos.txt | ignored as if absent (also when git can't tell); doctor WARN | R1 |
 | two bridge runs for one session | the second exits 0 with `skipped: already running` | R6 |
-| two `--ingest` runs at once / a crash between write and ledger | the ingest lock serializes them; the import key stops a second append | R13 |
+| two `--ingest` runs at once / a crash between write and ledger | the ingest lock serializes them; the import key stops a second append; a retry writes only the missing ledger rows | R13 |
+| two backfill runs over the same sessions both ingested | the second finds its sessions already covered by the ledger and is skipped | R13 |
 | Windows | stdlib lock with no pid takeover; temp+rename; CI job runs the tests | R9 |
 | concurrent notes / bridge writes | lock + atomic rename; tested with parallel processes | R2, R9 |
 
@@ -164,6 +170,9 @@ The foreground run (`bridge_run`) repeats the checks, then:
    holding `<pid> <token>`, made only under `memory.lock` and held for the whole run. A claim is stale after
    10 min, or on POSIX as soon as its pid is dead (Windows: age only, no pid probe); a stale claim is replaced.
    A live claim → log `skipped: already running`, return 0. The run removes its own claim (by token) at the end.
+   So on Windows a bridge that crashed holds its session for up to 10 minutes: a session end in that window
+   is skipped, its messages stay behind the unchanged offset until that transcript's next session end, and
+   backfill is the safety net.
 1. Reads this transcript's offset (a line number) from `bridge.json` under `memory.lock`. pi's
    `session_shutdown` fires again on new/resume/fork, so each run sees only messages on later lines.
    An offset past the file's last message (a replaced file) reads it whole.
@@ -179,10 +188,14 @@ The foreground run (`bridge_run`) repeats the checks, then:
    lines that start with `#` or match either entry-header regex, and scrubs it. A non-zero exit, a
    crash, no report or no summary → logged, offset kept, nothing written, return 2.
 6. Under `memory.lock`: re-reads the offset; if it changed since step 1 (another run appended), logs
-   `skipped: offset moved while summarizing` and returns 0 without appending. Otherwise
+   `skipped: offset moved while summarizing` and returns 0 without appending. Then, outside `memory.lock`
+   (the claim already serializes runs for the session, and `staging_append` may wait up to 10 s on
+   remember's `staging.lock`, which must not stall every repo's memory writes),
    `staging_append(store, remember_today(), "## HH:MM | <branch>\n<summary>")` (time in `REMEMBER_TZ`,
-   else local; branch from `git symbolic-ref --short HEAD`, else the short commit, else `HEAD`), then saves
-   the offset (the last summarized line). A lock timeout or write error → logged, offset kept, return 2.
+   else local; branch from `git symbolic-ref --short HEAD`, else the short commit, else `HEAD`). A lock
+   timeout or write error → logged, offset kept, return 2. Then under `memory.lock` again: if the offset is
+   still the step-1 value, save the new one (the last summarized line); else log `offset moved after the
+   append` and leave it. A lock timeout here → logged (the messages may be bridged again), return 2.
 7. Logs `appended <n> messages to today-<d>.md`, returns 0.
 
 The bridge never touches `now.md`, `*.done.md` or remember's cursors.
@@ -199,14 +212,21 @@ slack-bot-token, slack-webhook-url, stripe-access-token, anthropic-api-key, open
 npm-access-token, huggingface-access-token (gitleaks, MIT, translated from RE2: a leading `(?i)` becomes
 a scoped `(?i:…)`, every rule runs with `re.ASCII`; notice in [THIRD_PARTY.md](../THIRD_PARTY.md)), then
 sstack's own:
-- `env-secret`: `[export ]NAME=value` or `NAME: value` (YAML) at a line start, or `"NAME": value` (JSON)
-  anywhere, where NAME is one identifier token of at most 128 characters (`[A-Za-z_][A-Za-z0-9_.-]*`) that
-  contains KEY, TOKEN, SECRET or PASSWORD/PASSWD in any case. The whole value is replaced: a `"…"` or `'…'`
-  value to its closing quote (spaces included; an unclosed quote runs to the end of the line), else the
-  run of non-space characters. The name test runs in Python on the matched token, so the pattern has no
-  nested repetition and stays linear on any input (300 KB of adversarial text scrubs in well under 1 s).
-  Prose that starts a line with such a word and a colon (`Tokens: 5`) is redacted too; that is the price
-  of catching YAML.
+- `env-secret`, three forms. NAME is one identifier token of at most 128 characters
+  (`[A-Za-z_][A-Za-z0-9_.-]*`). A `"…"` or `'…'` value is always replaced whole, to its closing quote
+  (spaces included; an unclosed quote runs to the end of the line).
+  - `[export ]NAME=value` at a line start, NAME containing KEY, TOKEN, SECRET or PASSWORD/PASSWD in any
+    case: an unquoted value is the whole run of non-space characters (`A_SECRET=a,b` and `A_SECRET=,x`
+    are redacted whole).
+  - `"NAME": value` (JSON) anywhere, same NAME test: an unquoted value also stops at `,` `]` `}`.
+  - `[- ]NAME: value` (YAML) at a line start, only when the value is the last token on the line (a
+    ` # comment` may follow) and KEY, TOKEN, SECRET or PASSWORD/PASSWD (plural or trailing digits allowed) is
+    a whole word of NAME: it starts NAME, follows `_` `-` `.`, or starts a camelCase word. So
+    `password: hunter2`, `api_key: sk-x`, `GITHUB_TOKEN: x` and `apiKey: x` are redacted, while
+    `Monkey: banana`, `Keyboard: mechanical` and `Key: the main point is X` stay. A one-word value after
+    such a word (`Tokens: 5`) is still redacted.
+  The name test runs in Python on the matched token, so the pattern has no nested repetition and stays
+  linear on any input (300 KB of adversarial text scrubs in well under 1 s).
 - `url-password` (`://user:<pw>@`).
 - `bearer-token`: `Authorization: Bearer <token>`, also quoted (`"Authorization": "Bearer <token>"`) or with
   `=`, case-insensitive.
@@ -285,15 +305,22 @@ to `day-<d>/dispatch.log`. Any failed dispatch → exit 2 (the other days' repor
 **`--ingest [RUN]`** (a run dir name or path; default the newest `memory-backfill-*`) holds sstack's own
 per-repo ingest lock (`<memory>/<repo_key>/ingest.lock`, an flock) for the whole run, so parallel ingests run
 one after another; one that waits more than 300 s exits 2 (`another backfill --ingest is still running`).
-Every entry carries an import key, `<run dir name>/<d>/<scope>` (scope `project` or `member:<name>`), in its
-source line. It handles each manifest day in date order:
+Every entry carries an import key, `<run id>/<d>/<scope>` (scope `project` or `member:<name>`), in its
+source line. The run id is a random uuid4 hex `backfill --yes` writes to the manifest, so two worktrees
+sharing the store never collide on a run dir name; a manifest from before it falls back to
+`<repo_key>/<run dir name>`. It handles each manifest day in date order:
 - no report, or a report without a `SUMMARY:` block (a panel report uses its first exit-0 member's report)
   → `<d>: skipped (<reason>)`, ledger unchanged, so a later `--ingest` retries it;
-- a ledger row with the same import key, or the same day, summary sha256 and destination →
-  `<d>: already imported`;
+- idempotence is per source row. The entry's rows are the ledger rows with its import key (a row without a
+  key: the same day, summary sha256 and destination). A source with no such row is still missing, unless the
+  ledger's latest marker for (source, id, scope) already covers its manifest marker (counts more messages,
+  or the same count and prefix hash): then another run imported those messages and it gets no row. Rows
+  present and nothing missing → `<d>: already imported`; no rows and every source covered →
+  `<d>: already imported (its sessions are in the ledger)`, nothing written;
 - the entry text is `<summary>\n→ source <source>:<id>, <source>:<id>… (import <key>)`;
-- when a destination already holds `(import <key>)` (history, the member scope and its archive, the store's
-  `today-<d>.md` / `.done.md`), a run died between the write and the ledger: only the ledger rows are written
+- when the entry has some ledger rows, or a destination already holds `(import <key>)` (history, the member
+  scope and its archive, the store's `today-<d>.md` / `.done.md`), a run died between the write and the
+  ledger (or part-way through its rows): only the missing ledger rows are written, never the summary again,
   and the line reads `<d>: <dest> (was written; ledger completed)`;
 - `remember`: re-checked first; a bridge that is now off, a day that is now today or later, or a
   `today-<d>.done.md` that appeared since → `history` instead. Otherwise `staging_append(store, d,
@@ -301,7 +328,7 @@ source line. It handles each manifest day in date order:
   (`DayConsolidated`) → `history` instead;
 - `history`: the text plus a blank line appended to `history/<d>.md` with `_atomic_write` under the memory lock;
 - `member:<name>`: one note with the same text, author `backfill`;
-- each written day appends one ledger row per source session. A write failure (lock timeout, rename) →
+- each written day appends one ledger row per missing source session. A write failure (lock timeout, rename) →
   that day is reported, the rest go on, exit 2.
 
 The summary is the `SUMMARY:` text with header-like lines dropped and scrubbed again (`report_summary`).
@@ -328,10 +355,10 @@ The summary is the `SUMMARY:` text with header-like lines dropped and scrubbed a
 | context budget | test_memory_recall::Show::test_truncates_with_pointer; SessionStart::test_within_budget |
 | consolidation needs claude/codex CLI | DryRun::test_consolidation_cli_line; test_memory_doctor::test_staging_waiting_warn |
 | untrusted repo enables memory | test_memory_config::test_untrusted_repo_layer_ignored; test_memory_doctor::test_untrusted_warn |
-| tracked local layer enables memory/crew | test_memory_doctor::Doctor::{test_tracked_local_layer_ignored, test_tracked_local_crew_ignored} |
-| two bridge runs for one session | test_memory_hook::Bridge::{test_overlapping_run_skipped, test_offset_moved_during_dispatch_no_append, test_stale_claim_taken_over} |
-| parallel ingests / crash between write and ledger | test_memory_backfill::ReviewRound1::{test_parallel_ingests_append_once, test_ledger_crash_retry_writes_once, test_ingest_lock_held_exit_2} |
-| Windows | Lock::{test_windows_*} (incl. test_windows_adopted_lock_survives_stale_release); test_windows (shim); CI windows-latest job |
+| tracked local layer enables memory/crew | test_memory_doctor::Doctor::{test_tracked_local_layer_ignored, test_tracked_local_crew_ignored}; ReviewRound2::{test_undecidable_tracked_check_fails_closed, test_tracked_local_decider_url_dropped, test_tracked_local_captain_ignored_untrusted} |
+| two bridge runs for one session | test_memory_hook::Bridge::{test_overlapping_run_skipped, test_offset_moved_during_dispatch_no_append, test_stale_claim_taken_over, test_staging_append_outside_memory_lock} |
+| parallel ingests / crash between write and ledger | test_memory_backfill::ReviewRound1::{test_parallel_ingests_append_once, test_ledger_crash_retry_writes_once, test_ingest_lock_held_exit_2}; ReviewRound2::{test_partial_ledger_retry_completes_missing_rows, test_import_key_uses_manifest_run_id, test_second_run_over_same_sessions_skipped} |
+| Windows | Lock::{test_windows_*} (incl. test_windows_adopted_lock_survives_stale_release, test_windows_release_race_keeps_successor); test_windows (shim); CI windows-latest job |
 | concurrent notes / bridge writes | test_memory_concurrency::{test_parallel_notes_all_kept, test_parallel_staging_appends_well_formed} |
 | promote target missing / declined | Promote::{test_missing_page_refused, test_preview_without_yes_writes_nothing} |
 
@@ -339,7 +366,7 @@ The summary is the `SUMMARY:` text with header-like lines dropped and scrubbed a
 ## Backfill manifest and ledger
 
 `manifest.json`: `{"days": {"<d>": {"report": "day-<d>/report.md", "sources": [{"source", "id", "marker"}],
-"dest": "remember|history|member:<name>"}}, "scope": "member:<name>" | null, "since": "<d>"}`; a relative
+"dest": "remember|history|member:<name>"}}, "scope": "member:<name>" | null, "since": "<d>", "run_id": "<32 hex>"}`; a relative
 `report` is relative to the run dir.
 
 `imported.jsonl` (one JSON object per line, appended under the memory lock): `{"source", "id", "marker",

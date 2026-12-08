@@ -43,8 +43,10 @@ into `~/.claude/settings.json` and the Codex one into `~/.codex/hooks.json`. The
 has the hook. Cursor drops start-hook context, so on Cursor the `sstack` skill's start step runs
 `sstack-memory show` instead. A repo-layer `[memory]` counts only for a trusted repo
 (`~/.sstack/repos.txt`). The local layer is yours only while git ignores it: when
-`.sstack/local/config.toml` is tracked (someone committed it), its `[memory]` and `[crew]` tables are
-ignored like an untrusted repo's and `sstack-doctor` warns. `SSTACK_MEMORY=1` or `0` overrides every layer. The other keys
+`.sstack/local/config.toml` is tracked (someone committed it), its `[memory]` and `[crew]` tables and
+`[decider] url` are ignored like an untrusted repo's and `sstack-doctor` warns. If git can't say whether
+it is tracked (git missing, a timeout, a corrupt index), sstack plays safe and ignores them too; doctor
+then warns `could not check whether .sstack/local/config.toml is tracked`. `SSTACK_MEMORY=1` or `0` overrides every layer. The other keys
 (`inject_max_kb`, `memory_max_kb`, `backfill_since`, `backfill_remember_days`) are in
 [configuration](configuration.md) and [docs/spec/config.md](../spec/config.md).
 
@@ -126,9 +128,13 @@ never waits. It reads only the new part of the transcript, scrubs secrets, dispa
 role, and appends one `## HH:MM | <branch>` entry to remember's `today-<date>.md` under remember's
 `staging.lock`. One run per session at a time: a session end that fires while the last one is still
 summarizing logs `skipped: already running` (a claim older than 10 minutes, or whose process died, is
-replaced). The append happens only if no other run moved the transcript offset meanwhile. On Windows,
-taking over a stale remember lock moves the old lock folder aside and makes a fresh one, so a slow old
-owner can't delete it. It never writes `now.md`. The bridge stays off, and `status` and `sstack-doctor` say
+replaced). On Windows sstack can't check whether a process died, so a bridge that crashed blocks
+that session's bridge for 10 minutes; its messages wait for that transcript's next session end, and
+backfill catches them if none comes. The append happens only if no other run moved the transcript
+offset meanwhile, and runs outside sstack's own memory lock, so a slow remember lock never stalls
+other memory writes. On Windows, taking over a stale remember lock moves the old lock folder aside
+and makes a fresh one, and releasing a lock removes only sstack's own files, so a slow old owner
+can't delete its successor's lock. It never writes `now.md`. The bridge stays off, and `status` and `sstack-doctor` say
 why, unless remember 0.43.x is installed, its entry header matches, and remember has a session record
 for this repo. Reasons are logged to `~/.sstack/memory/<repo>/bridge.log`. remember consolidates
 staging files at the next Claude or Codex session start.
@@ -153,10 +159,12 @@ sstack-memory backfill --ingest           # needs: the dispatched reports
 prints one dispatch line per day. An agent runs those lines (the `memory` skill says how), or
 `--via headless` runs them in this process. `--ingest` reads each day's report and writes its
 summary. A day without a summary is skipped and retried next time. Two ingests at once run one
-after the other. Each entry carries an import key (`(import <run>/<day>/<scope>)`) in its source line,
-so an ingest that died after writing but before the ledger only completes the ledger on retry. A
-ledger (`imported.jsonl`) makes reruns pick up only new messages and makes a second ingest write
-nothing; it keeps progress per scope, so importing a session into the project doesn't hide it from a
+after the other. Each entry carries an import key (`(import <run id>/<day>/<scope>)`, the run id
+being random per `--yes`) in its source line, so an ingest that died after writing but before (or
+part-way through) the ledger only writes the missing ledger rows on retry. A ledger
+(`imported.jsonl`) makes reruns pick up only new messages and makes a second ingest write nothing.
+Ingesting a second run made over the same sessions skips the days whose sessions the ledger already
+covers; it keeps progress per scope, so importing a session into the project doesn't hide it from a
 member's backfill. If a transcript was rewritten since the last import, the dry run says so and the
 whole session counts as new. A project backfill never covers today: the live bridge does. T3 threads
 are dated by their last update, so a thread used today is picked up by tomorrow's backfill. `--source` limits the sources, `--thread` picks one T3
@@ -177,10 +185,13 @@ delivery's. See the [crew guide](crew.md).
 
 - Notes are stored as typed, secrets included. Don't put secrets in notes.
 - Transcripts are scrubbed before any model reads them: common token and key shapes, passwords in
-  URLs, `Authorization: Bearer` headers, and `NAME=value`, `export NAME=value`, YAML `name: value` and
-  JSON `"name": "value"` forms whose name contains key, token, secret or password (the whole value,
-  quoted values with spaces included). Each message is scrubbed on its own, so a secret on its first
-  line is caught. A line of prose such as `Tokens: 5` is redacted too. Backfill keeps summaries only,
+  URLs, `Authorization: Bearer` headers, and `NAME=value`, `export NAME=value` and JSON
+  `"name": "value"` forms whose name contains key, token, secret or password (the whole value, quoted
+  values with spaces included). YAML `name: value` is redacted only when the value is the last word on
+  the line and key, token, secret or password is a word of the name (`api_key: x`, `password: x`), so
+  prose such as `Key: the main point is X` or `Monkey: banana` is left alone. A one-word line such as
+  `Tokens: 5` is still redacted. Each message is scrubbed on its own, so a secret on its first
+  line is caught. Backfill keeps summaries only,
   each with a pointer to its source.
 - remember dates a backdated staging file from its name with a model, so the result can vary.
   Only the last `backfill_remember_days` days go there for that reason.

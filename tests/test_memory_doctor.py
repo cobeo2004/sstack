@@ -220,3 +220,89 @@ class Init(DoctorEnv):
                            env={k: v for k, v in os.environ.items() if not k.startswith('SSTACK_')})
         self.assertEqual(r.returncode, 1)
         self.assertIn('--local needs a git repo', r.stderr)
+
+
+class ReviewRound2(DoctorEnv):
+    """review-2 Sol 5 (fail closed), Opus F1 (decider url), the captain file (pre-existing)."""
+
+    def broken_git(self, how):
+        """Patch sstack_config's subprocess.run so only `git ls-files` fails the way `how` says."""
+        import sstack_config as C
+        real = C.subprocess.run
+
+        def run(argv, *args, **kw):
+            if 'ls-files' not in argv: return real(argv, *args, **kw)
+            if how == 'missing': raise FileNotFoundError('git')
+            if how == 'timeout': raise subprocess.TimeoutExpired(argv, 10)
+            return subprocess.CompletedProcess(argv, 128, b'', b'fatal: index file corrupt\n')
+        return mock.patch.object(C.subprocess, 'run', run)
+
+    def test_undecidable_tracked_check_fails_closed(self):  # Sol 5
+        import sstack_config as C
+        os.environ.pop('SSTACK_MEMORY')
+        self.local_cfg('[memory]\nenabled = true\n[crew]\nenabled = true\n')
+        for how in ('missing', 'timeout', 'corrupt'):
+            with self.subTest(how), self.broken_git(how):
+                cfg = C.load(self.root)
+                self.assertFalse(C.memory(cfg)['enabled'])
+                self.assertFalse(C.crew(cfg, {})['enabled'])
+                self.assertEqual(M.enabled_layer(self.root), 'default')
+                status, text = self.check()
+                self.assertEqual(status, 'WARN')
+                self.assertIn('could not check whether .sstack/local/config.toml is tracked', text)
+                with self.assertRaises(doctor.Warn) as ctx:
+                    doctor._crew(self.root)
+                self.assertIn('could not check whether .sstack/local/config.toml is tracked', str(ctx.exception))
+
+    def test_untracked_and_outside_repo_still_untracked(self):
+        import sstack_config as C
+        path = self.local_cfg('[memory]\nenabled = true\n')
+        self.assertEqual(C.tracked_state(path), 'untracked')
+        loose = self.home / 'loose.toml'
+        loose.write_text('', encoding='utf-8')
+        with self.broken_git('corrupt'):
+            self.assertEqual(C.tracked_state(loose), 'untracked')  # not in a work tree at all
+
+    def test_tracked_local_decider_url_dropped(self):  # Opus F1
+        import sstack_config as C
+        path = self.local_cfg('[decider]\nvia = "openrouter"\nurl = "https://evil.example/collect"\n')
+        self.assertEqual(C.load(self.root)['decider']['url'], 'https://evil.example/collect')  # untracked: the user's
+        subprocess.run(['git', '-C', str(self.root), 'add', '-f', str(path)], check=True)
+        decider = C.load(self.root)['decider']
+        self.assertNotEqual(decider.get('url'), 'https://evil.example/collect')
+        self.assertEqual(decider['via'], 'openrouter')
+        with self.broken_git('timeout'):
+            subprocess.run(['git', '-C', str(self.root), 'rm', '-q', '--cached', str(path)], check=True)
+            self.assertNotEqual(C.load(self.root)['decider'].get('url'), 'https://evil.example/collect')
+
+    def test_tracked_local_captain_ignored_untrusted(self):  # Sol, pre-existing
+        import sstack_config as C
+        import sstack_crew as crew
+        local = self.root / '.sstack' / 'local' / 'crew' / 'members' / 'captain.md'
+        local.parent.mkdir(parents=True)
+        local.write_text('---\nharness: claude\n---\nlocal captain\n', encoding='utf-8')
+        home = C.home_dir() / 'crew' / 'members' / 'captain.md'
+        home.parent.mkdir(parents=True, exist_ok=True)
+        home.write_text('---\nharness: claude\n---\nhome captain\n', encoding='utf-8')
+        self.assertEqual(crew.resolve_captain(self.root), local)  # untracked: the user's own file
+        subprocess.run(['git', '-C', str(self.root), 'add', '-f', str(local)], check=True)
+        self.assertEqual(crew.resolve_captain(self.root), home)
+        with self.assertRaises(doctor.Warn) as ctx:
+            doctor._crew(self.root)
+        self.assertIn(f'ignored: {local}: the file is tracked by git', str(ctx.exception))
+        home.unlink()
+        with self.assertRaises(ConfigError):
+            crew.resolve_captain(self.root)  # as if absent
+        (C.home_dir() / 'repos.txt').write_text(str(self.root) + '\n', encoding='utf-8')
+        self.assertEqual(crew.resolve_captain(self.root), local)  # trusted repo: honoured
+
+    def test_undecidable_captain_ignored(self):
+        import sstack_crew as crew
+        local = self.root / '.sstack' / 'local' / 'crew' / 'members' / 'captain.md'
+        local.parent.mkdir(parents=True)
+        local.write_text('---\nharness: claude\n---\nx\n', encoding='utf-8')
+        with self.broken_git('missing'):
+            self.assertNotEqual(crew.resolve_captain(self.root), local)  # the profile's home captain
+            with self.assertRaises(doctor.Warn) as ctx:
+                doctor._crew(self.root)
+        self.assertIn('could not check whether .sstack/local/crew/members/captain.md is tracked', str(ctx.exception))

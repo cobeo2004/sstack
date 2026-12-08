@@ -108,5 +108,43 @@ class ReviewRound1(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 1.0, text[:20])
 
 
+class ReviewRound2(unittest.TestCase):
+    """review-2 Sol 1 / Opus F2: per-form value rules for env-secret."""
+
+    def test_env_form_takes_whole_unquoted_run(self):  # Sol 1
+        for text, want in (('APP_' + 'SECRET=a,suffix', 'APP_SECRET=[REDACTED:env-secret]'),
+                           ('APP_' + 'SECRET=,whole', 'APP_SECRET=[REDACTED:env-secret]'),
+                           ('APP_' + 'SECRET=a]suffix tail', 'APP_SECRET=[REDACTED:env-secret] tail'),
+                           ('APP_' + 'SECRET=a}b;c', 'APP_SECRET=[REDACTED:env-secret]')):
+            with self.subTest(text):
+                self.assertEqual(M.scrub(text), (want, {'env-secret': 1}))
+
+    def test_json_form_keeps_punctuation_terminators(self):
+        text = '{"API_' + 'KEY": abc, "n": [1]}'
+        self.assertEqual(M.scrub(text)[0], '{"API_KEY": [REDACTED:env-secret], "n": [1]}')
+
+    def test_yaml_form_last_token_and_name_boundary(self):  # Opus F2
+        for text, want in (('password' + ': hunter2', 'password: [REDACTED:env-secret]'),
+                           ('api_' + 'key: sk-x', 'api_key: [REDACTED:env-secret]'),
+                           ('GITHUB_' + 'TOKEN: x  # ci', 'GITHUB_TOKEN: [REDACTED:env-secret]  # ci'),
+                           ('- api_' + 'key: x', '- api_key: [REDACTED:env-secret]'),
+                           ('  db_' + 'password: "two words"', '  db_password: [REDACTED:env-secret]')):
+            with self.subTest(text):
+                self.assertEqual(M.scrub(text), (want, {'env-secret': 1}))
+        for prose in ('Monkey: banana', 'Monkey: banana is yellow', 'Keyboard: mechanical',
+                      'Key: the main point is X', 'Tokens: we used 4k tokens', 'Secrets: none were found',
+                      'turkey: roast'):
+            with self.subTest(prose):
+                self.assertEqual(M.scrub(prose), (prose, {}))
+
+    def test_adversarial_input_linear(self):
+        import time
+        for text in ('A_KEY: ' + 'x' * 300000 + ' y', 'A_KEY: ' + 'x ' * 150000, ('- a_key: x#' * 30000),
+                     'A_KEY=' + ',' * 300000, '{"A_KEY": ' + 'x' * 300000):
+            started = time.monotonic()
+            M.scrub(text)
+            self.assertLess(time.monotonic() - started, 1.0, text[:20])
+
+
 if __name__ == '__main__':
     unittest.main()

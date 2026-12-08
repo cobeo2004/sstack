@@ -70,7 +70,11 @@ adapter's `[models.<harness>]` or used with that harness by any role/tier in the
 false). Unknown key, missing `---`, bad value → `ConfigError("<path>: <field>: <why>")`. Name
 `[a-z0-9][a-z0-9-]{0,31}`; `all`, `idle` reserved; `captain` only for `captain.md`.
 `*.md.sample` and invalid member filenames are never loaded; doctor warns about invalid filenames. Doctor warns with the count of invalid log lines skipped.
-The local layer's `crew/members/captain.md` wins even in an untrusted repo; the local layer is trusted.
+The local layer's `crew/members/captain.md` wins, also in an untrusted repo, while git ignores it. In a repo
+not in repos.txt, a `captain.md` that git tracks (or whose tracked state git can't tell: git missing, a
+timeout, a corrupt index) is repo-controlled: it is ignored as if absent (the repo or home captain is
+used) and doctor WARNs `ignored: <path>: the file is tracked by git; …` or `… could not check whether
+.sstack/local/crew/members/captain.md is tracked`. It is the only local member file crew reads.
 
 **Caps** depth: captain 0, hire by X → X.depth+1, refused if > `max_depth`. live: live non-captain
 members ≥ `max_live` → refused. Both: exit 6 + escalation to captain (unless caller is captain).
@@ -83,7 +87,9 @@ or cyclic entries, and stops descendants before their parents where possible.
 `SSTACK_CREW` in env: `"1"`/`"0"` override, anything else → ConfigError. R31: `load()` drops a
 repo-layer `[crew]` table when `not trusted(root)`, and a local-layer `[crew]` (and `[memory]`) table when
 `.sstack/local/config.toml` is tracked by git (`git ls-files --error-unmatch`, run only when that file has
-one of those tables); doctor WARNs for both.
+one of those tables or a `[decider] url`); inside a git work tree an undecidable check (git missing, a
+timeout, any failure but "did not match") counts as tracked. doctor WARNs for both, with `could not check
+whether .sstack/local/config.toml is tracked` for the undecidable case.
 
 **ADE capability** (data-driven, R3): `ades/crew/<adapter-name>.toml` contains top-level `kind = "cli" | "hook" | "none"`; the independently layered `ades/crew/<adapter-name>.md` holds the crew note. Both use home → repo → local precedence over template fallback. A user adapter can provide its own capability file.
 - ades/crew/t3.toml: `kind = "cli"`; `[hire] cmd = ["{cli}","thread","start","--json","--provider",

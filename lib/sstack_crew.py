@@ -254,12 +254,24 @@ def resolve_member(root, name):
     raise config.ConfigError(f'{name}: file: member file not found')
 
 
+def local_captain(root):
+    return Path(root) / '.sstack' / 'local' / 'crew' / 'members' / 'captain.md'
+
+
+def local_untrusted(root, path):
+    """A `.sstack/local/` member file the repo controls: tracked by git (or git can't tell) in a repo
+    not in repos.txt. Crew ignores it, as if absent."""
+    return not config.trusted(Path(root)) and config.tracked(path)
+
+
 def resolve_captain(root):
     home, repo = member_paths(root)
-    local = Path(root) / '.sstack' / 'local' / 'crew' / 'members'
-    for directory in (local, *( [repo] if config.trusted(Path(root)) else [] ), home):
+    trusted = config.trusted(Path(root))
+    for directory in (local_captain(root).parent, *([repo] if trusted else []), home):
         path = directory / 'captain.md'
         if path.is_file():
+            if path == local_captain(root) and not trusted and config.tracked(path):
+                continue
             return path
     raise config.ConfigError('captain: file: member file not found; run sstack-crew init')
 

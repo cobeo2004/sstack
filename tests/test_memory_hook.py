@@ -314,6 +314,38 @@ class Bridge(HookEnv):
         self.assertIsNone(self.today(store))
         self.assertIn('offset moved', self.log())
 
+    def test_staging_append_outside_memory_lock(self):  # review-2 Opus F4
+        store = self.bridged()
+        real, held = M.staging_append, []
+
+        def append(*args, **kw):
+            with M.paths(self.root)['lock'].open('a', encoding='utf-8') as f:
+                try:
+                    M._try_flock(f, timeout=0)
+                    held.append(False)
+                except TimeoutError:
+                    held.append(True)
+            return real(*args, **kw)
+        with self.dispatch(), mock.patch.object(M, 'staging_append', side_effect=append):
+            self.assertEqual(M.bridge_run(self.payload()), 0)
+        self.assertEqual(held, [False])
+        self.assertEqual(self.today(store).count('## '), 1)
+        self.assertTrue(json.loads((M.paths(self.root)['repo'] / 'bridge.json').read_text(encoding='utf-8')))
+
+    def test_offset_moved_during_append_not_advanced(self):  # F4: the second lock re-checks before advancing
+        store = self.bridged()
+        offsets = M.paths(self.root)['repo'] / 'bridge.json'
+        real = M.staging_append
+
+        def append(*args, **kw):
+            path = real(*args, **kw)
+            offsets.write_text(json.dumps({str(self.transcript.resolve()): 99}), encoding='utf-8')
+            return path
+        with self.dispatch(), mock.patch.object(M, 'staging_append', side_effect=append):
+            self.assertEqual(M.bridge_run(self.payload()), 0)
+        self.assertEqual(json.loads(offsets.read_text(encoding='utf-8')), {str(self.transcript.resolve()): 99})
+        self.assertIn('offset moved after the append', self.log())
+
     def test_stale_claim_taken_over(self):  # I8: a dead run's claim never blocks the bridge
         store = self.bridged()
         claim = M._claim_path(self.root, str(self.transcript.resolve()))

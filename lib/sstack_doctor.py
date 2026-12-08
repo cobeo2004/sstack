@@ -345,8 +345,9 @@ def _crew(root):
     local_dir = dict(layers(root)).get('local')
     if local_dir and (path := local_dir / 'config.toml').is_file():
         if 'crew' in C._read(path) and C.untrusted_layer('local', local_dir, root):
-            warnings.append(f'ignored: {path} [crew]: the file is tracked by git; untrack it '
-                            '(git rm --cached) and add .sstack/local/ to .gitignore')
+            warnings.append(f'ignored: {path} [crew]: {C.ignored_why(path, root)}')
+    if root and (captain := crew.local_captain(root)).is_file() and crew.local_untrusted(root, captain):
+        warnings.append(f'ignored: {captain}: {C.ignored_why(captain, root)}')
     directories = crew.member_paths(root) if root else [home_dir() / 'crew/members']
     if root and not C.trusted(root):
         home, repo = directories

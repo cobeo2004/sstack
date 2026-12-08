@@ -96,30 +96,63 @@ def trusted(root: Path) -> bool:
 TRUST_TABLES = ("crew", "memory")  # tables a repo-controlled layer may set only when trusted
 
 
-def tracked(path: Path) -> bool:
-    """Whether git tracks `path` (`git ls-files --error-unmatch`): a committed `.sstack/local/` file
-    is repo-controlled, so it is no more trusted than the repo layer. Not cached: `git add` changes
-    the answer without touching the file."""
-    if not path.is_file():
-        return False
+def _in_work_tree(directory: Path) -> bool:
+    """Whether `directory` sits in a git work tree, by looking for `.git` up the tree (no git needed)."""
+    return any((d / ".git").exists() for d in (directory, *directory.parents))
+
+
+def tracked_state(path: Path) -> str:
+    """"tracked", "untracked" or "unknown" for `path` (`git ls-files --error-unmatch`). Not in a git
+    work tree at all is "untracked"; inside one, anything but a clean "did not match" (git missing,
+    a timeout, a corrupt index) is "unknown". Not cached: `git add` changes the answer without
+    touching the file."""
+    if not path.is_file() or not _in_work_tree(path.parent):
+        return "untracked"
     try:
         r = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", "--", path.name],
-                           capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
+                           capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
-        return False
-    return r.returncode == 0
+        return "unknown"
+    if r.returncode == 0:
+        return "tracked"
+    if r.returncode == 1 and b"did not match" in (r.stderr or b""):
+        return "untracked"
+    return "unknown"
+
+
+def tracked(path: Path) -> bool:
+    """Whether a `.sstack/local/` file must count as repo-controlled: git tracks it, or git can't say
+    (fail closed). Such a file is no more trusted than the repo layer."""
+    return tracked_state(path) != "untracked"
+
+
+def ignored_why(path: Path, root: Path | None) -> str:
+    """Doctor's reason a tracked (or undecidable) local file is ignored."""
+    if tracked_state(path) == "tracked":
+        return "the file is tracked by git; untrack it (git rm --cached) and add .sstack/local/ to .gitignore"
+    try:
+        rel = path.relative_to(root).as_posix() if root else str(path)
+    except ValueError:
+        rel = str(path)
+    return f"could not check whether {rel} is tracked"
+
+
+def _sensitive(data: dict) -> bool:
+    """A layer that sets something only a trusted layer may: [crew], [memory] or [decider] url."""
+    return any(t in data for t in TRUST_TABLES) or (isinstance(data.get("decider"), dict) and "url" in data["decider"])
 
 
 def untrusted_layer(name: str, directory: Path, root: Path | None, data: dict | None = None) -> bool:
-    """True when this layer's [crew] and [memory] tables must be ignored: the repo layer of a repo not
-    in repos.txt, or a local layer whose config.toml is tracked by git (only checked when `data`,
-    the file's tables, holds one of them)."""
+    """True when this layer's [crew] and [memory] tables and [decider] url must be ignored: the repo
+    layer of a repo not in repos.txt, or a local layer whose config.toml is tracked by git or whose
+    tracked state git can't tell (only checked when `data`, the file's tables, sets one of them)."""
     if root is None:
         return False
     if name == "repo":
         return not trusted(root)
     if name == "local":
-        if data is not None and not any(t in data for t in TRUST_TABLES):
+        if data is not None and not _sensitive(data):
             return False
         return tracked(directory / "config.toml")
     return False
@@ -202,9 +235,10 @@ def load(root: Path | None, _ls: list | None = None) -> dict:
     cfg: dict = {}
     dirs = dict(_ls or layers(root))
     for name, data in _layer_datas(root, _ls):
-        if name == "repo" and isinstance(data.get("decider"), dict):  # the API key goes to this url
+        untrusted = _sensitive(data) and untrusted_layer(name, dirs[name], root, data)
+        if (name == "repo" or untrusted) and isinstance(data.get("decider"), dict):  # the API key goes to this url
             data["decider"].pop("url", None)
-        if any(t in data for t in TRUST_TABLES) and untrusted_layer(name, dirs[name], root, data):
+        if untrusted:
             for table in TRUST_TABLES:
                 data.pop(table, None)
         cfg = merge(cfg, data)

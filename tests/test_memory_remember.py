@@ -307,6 +307,43 @@ class Lock(RememberEnv):
         kill.assert_not_called()
         self.assertFalse(self.lock.exists())
 
+    def test_windows_release_race_keeps_successor(self):  # review-2 Sol 4
+        """The stale owner passes its marker check, pauses, a successor takes over; release must not
+        delete the successor's fresh dir. Two pause points: before the marker unlink, before rmdir."""
+        for point in ('unlink', 'rmdir'):
+            with self.subTest(point), mock.patch.object(M, '_is_windows', return_value=True), \
+                    mock.patch.object(M.os, 'kill'):
+                a = M.RememberLock(self.store).acquire()
+                t = time.time() - 31
+                os.utime(self.lock, (t, t))
+                successor = []
+
+                def take_over():  # the dir looks stale again (a's unlink touched it) and b adopts it
+                    if successor: return
+                    os.utime(self.lock, (t, t))
+                    successor.append(M.RememberLock(self.store, timeout=1).acquire())
+                real_unlink, real_rmdir, real_rmtree = Path.unlink, M.os.rmdir, M.shutil.rmtree
+
+                def unlink(path, *args, **kw):
+                    if point == 'unlink' and path.name == a.marker: take_over()
+                    return real_unlink(path, *args, **kw)
+
+                def rmdir(path, *args, **kw):
+                    if point == 'rmdir' and Path(path) == self.lock: take_over()
+                    return real_rmdir(path, *args, **kw)
+
+                def rmtree(path, *args, **kw):
+                    if Path(path) == self.lock: take_over()
+                    return real_rmtree(path, *args, **kw)
+                with mock.patch.object(Path, 'unlink', unlink), mock.patch.object(M.os, 'rmdir', rmdir), \
+                        mock.patch.object(M.shutil, 'rmtree', rmtree):
+                    a.release()
+                b = successor[0]
+                self.assertTrue((self.lock / b.marker).exists(), point)
+                b.release()
+                self.assertFalse(self.lock.exists())
+                self.assertEqual([p.name for p in self.lock.parent.iterdir() if '.stale.' in p.name], [])
+
     def test_remember_format_separator(self):
         path = M.staging_append(self.store, '2026-12-01', '## 09:05 | main\nfirst summary\n')
         M.staging_append(self.store, '2026-12-01', '## 10:10 | feat/x\nsecond summary')
