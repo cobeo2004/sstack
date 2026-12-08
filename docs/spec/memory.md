@@ -40,6 +40,8 @@ file is unlinked. Ledger appends hold the lock.
     `pid.stealing.<ourpid>`, re-read it and compare, write our pid, remove the claim. The directory is never removed.
   - No `pid`, no `pid.stealing.*` and the dir ≥ 30 s old: adopt through the `adopt` marker dir
     (`mkdir adopt`; create `pid` exclusively on POSIX, the owner marker on Windows; `rmdir adopt`).
+  - After a POSIX steal or adopt, unlink any other `owner.sstack.*` marker in the dir (its owner is dead), so
+    our release's `rmdir` succeeds instead of leaving the dir for the next writer to adopt after 30 s.
   - Windows: no liveness check, ever. A numeric `pid` whose dir is ≥ 10 min old → steal without a pid check.
   - Windows takeover (adopt or steal), once the `adopt` dir or the `pid.stealing.<pid>` claim is ours:
     rename the whole stale dir to `staging.lock.stale.<12 hex>`, `mkdir` a fresh lock dir, write our marker,
@@ -217,10 +219,10 @@ sstack's own:
   (spaces included; an unclosed quote runs to the end of the line).
   - `[export ]NAME=value` at a line start, NAME containing KEY, TOKEN, SECRET or PASSWORD/PASSWD in any
     case: an unquoted value is the whole run of non-space characters (`A_SECRET=a,b` and `A_SECRET=,x`
-    are redacted whole).
+    are redacted whole, and so is a value an earlier rule only partly redacted).
   - `"NAME": value` (JSON) anywhere, same NAME test: an unquoted value also stops at `,` `]` `}`.
   - `[- ]NAME: value` (YAML) at a line start, only when the value is the last token on the line (a
-    ` # comment` may follow) and KEY, TOKEN, SECRET or PASSWORD/PASSWD (plural or trailing digits allowed) is
+    ` # comment` may follow; a `\r` before the line end counts as the end) and KEY, TOKEN, SECRET or PASSWORD/PASSWD (plural or trailing digits allowed) is
     a whole word of NAME: it starts NAME, follows `_` `-` `.`, or starts a camelCase word. So
     `password: hunter2`, `api_key: sk-x`, `GITHUB_TOKEN: x` and `apiKey: x` are redacted, while
     `Monkey: banana`, `Keyboard: mechanical` and `Key: the main point is X` stay. A one-word value after
@@ -313,8 +315,11 @@ sharing the store never collide on a run dir name; a manifest from before it fal
   → `<d>: skipped (<reason>)`, ledger unchanged, so a later `--ingest` retries it;
 - idempotence is per source row. The entry's rows are the ledger rows with its import key (a row without a
   key: the same day, summary sha256 and destination). A source with no such row is still missing, unless the
-  ledger's latest marker for (source, id, scope) already covers its manifest marker (counts more messages,
-  or the same count and prefix hash): then another run imported those messages and it gets no row. Rows
+  ledger's latest marker for (source, id, scope) already covers its manifest marker: it is the same marker,
+  or it moved on from the `base` marker the plan started from (another run imported since) and counts at
+  least as many messages. A ledger still at `base` covers nothing, so a rewritten transcript is imported
+  again. A manifest without `base` (written before it existed) compares counts only. A manifest without
+  `run_id` also matches entries under its old key, `<run dir name>/<day>/<scope>`. Rows
   present and nothing missing → `<d>: already imported`; no rows and every source covered →
   `<d>: already imported (its sessions are in the ledger)`, nothing written;
 - the entry text is `<summary>\n→ source <source>:<id>, <source>:<id>… (import <key>)`;

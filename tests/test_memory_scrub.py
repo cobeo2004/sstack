@@ -148,3 +148,16 @@ class ReviewRound2(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReviewThree(unittest.TestCase):
+    """review-3 (Sol 1, 2): a token rule's partial redaction and CRLF line ends must not shield a value."""
+
+    def test_partly_redacted_value_redacted_whole(self):
+        out, _ = M.scrub('APP_SECRET=' + 'gh' + 'p_' + 'A' * 36 + ',private-suffix')
+        self.assertEqual(out, 'APP_SECRET=[REDACTED:env-secret]')
+
+    def test_crlf_yaml_value_redacted(self):
+        out, _ = M.scrub('settings:\r\nAPI_KEY: hunter2\r\nnext: text')
+        self.assertNotIn('hunter2', out)
+        self.assertIn('next: text', out)

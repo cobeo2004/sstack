@@ -296,7 +296,7 @@ class Extract(RunEnv):
         self.assertEqual((day['report'], day['dest']), (f'day-{ago(2)}/report.md', 'history'))
         session = M.sessions(self.root, ['claude'])[0]
         marker = next(s.marker for s in session if s.id == 's1')
-        self.assertEqual(day['sources'], [{'source': 'claude', 'id': 's1', 'marker': marker}])
+        self.assertEqual(day['sources'], [{'source': 'claude', 'id': 's1', 'marker': marker, 'base': None}])
         extract = (run / f'day-{ago(2)}' / 'extract.md').read_text(encoding='utf-8')
         self.assertEqual(extract, '## claude s1\n\nuser: first-user\n\nassistant: first-assistant\n')
         brief = (run / f'day-{ago(2)}' / 'brief.md').read_text(encoding='utf-8')
@@ -738,3 +738,43 @@ class ReviewRound2(RunEnv):
         self.assertEqual(self.ingest(run2), (0, f'{ago(3)}: history\n'))
         self.assertEqual(self.ingest(run1)[1], f'{ago(3)}: already imported (its sessions are in the ledger)\n')
         self.assertEqual(M.backfill_plan(self.root, ['claude'])['days'], {})
+
+
+class ReviewThree(RunEnv):
+    """review-3 (Sol 4, 5): a rewritten transcript is imported again; a pre-run-id retry finds its entry."""
+
+    def test_rewritten_transcript_summary_kept(self):
+        self.claude('s1', ago(2), ['old-one', 'old-two', 'old-three'])
+        first, _ = self.write_run()
+        self.report(first, ago(2), 'old summary')
+        self.ingest(first)
+        self.claude('s1', ago(2), ['brand new content'])
+        self.assertEqual(M.backfill_plan(self.root, ['claude'])['rewritten'], ['claude s1'])
+        second, _ = self.write_run()
+        self.report(second, ago(2), 'rewrite summary')
+        self.ingest(second)
+        self.assertIn('rewrite summary', self.history(ago(2)))
+        self.assertEqual(M.backfill_plan(self.root, ['claude'])['days'], {})
+
+    def test_duplicate_run_still_skipped(self):
+        self.claude('s1', ago(2), ['same'])
+        one, _ = self.write_run()
+        two, _ = self.write_run()
+        self.report(one, ago(2), 'first summary')
+        self.report(two, ago(2), 'second summary')
+        self.ingest(one)
+        self.ingest(two)
+        self.assertNotIn('second summary', self.history(ago(2)))
+
+    def test_legacy_manifest_retry_completes_ledger(self):
+        self.claude('s1', ago(2), ['legacy content'])
+        run, _ = self.write_run()
+        self.report(run, ago(2), 'legacy summary')
+        path = run / 'manifest.json'
+        manifest = json.loads(path.read_text(encoding='utf-8'))
+        del manifest['run_id']
+        path.write_text(json.dumps(manifest), encoding='utf-8')
+        M._write_history(self.root, ago(2), f'legacy summary\n→ source claude:s1 (import {run.name}/{ago(2)}/project)')
+        self.ingest(run)
+        self.assertEqual(self.history(ago(2)).count('legacy summary'), 1)
+        self.assertEqual([r.get('id') for r in M.ledger(self.root)], ['s1'])

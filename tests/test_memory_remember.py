@@ -377,3 +377,22 @@ class Lock(RememberEnv):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StaleMarkers(unittest.TestCase):
+    """review-3 (Sol 3): a POSIX takeover clears the dead owner's marker, so release removes the dir."""
+
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX pid steal')
+    def test_steal_from_dead_pid_then_release_frees_lock(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dead = subprocess.Popen([sys.executable, '-c', 'pass'])
+            dead.wait()
+            store = Path(tmp)
+            d = store / 'tmp' / 'staging.lock'
+            d.mkdir(parents=True)
+            (d / 'pid').write_text(str(dead.pid))
+            (d / 'owner.sstack.crashed').write_text('')
+            M.RememberLock(store, timeout=.5).acquire().release()
+            self.assertFalse(d.exists())
+            M.RememberLock(store, timeout=.1).acquire().release()

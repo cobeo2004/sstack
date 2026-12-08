@@ -200,6 +200,13 @@ class RememberLock:
             raise
         return True
 
+    def _clear_stale(self):
+        """POSIX takeover keeps the dir, so drop the dead owner's markers: left in place they make
+        our release's rmdir fail and every later writer wait out the adopt age."""
+        for p in self.dir.glob('owner.sstack.*'):
+            if p.name != self.marker:
+                with contextlib.suppress(OSError): p.unlink()
+
     def _steal(self, seen):
         claim = self.dir / f'pid.stealing.{os.getpid()}'
         try:
@@ -213,6 +220,7 @@ class RememberLock:
             return self._replace()
         self._own()
         claim.unlink()
+        self._clear_stale()
         return True
 
     def _adopt(self):
@@ -225,6 +233,7 @@ class RememberLock:
             if _is_windows():
                 return self._replace()
             self._own(pid_exclusive=True)
+            self._clear_stale()
             return True
         except OSError:
             return False
@@ -340,8 +349,9 @@ _IDENT = r'[A-Za-z_][A-Za-z0-9_.-]{0,127}(?![A-Za-z0-9_.-])'
 _QUOTED = r'''"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?'''
 _ENV = (r'^[ \t]*(?:export[ \t]+)?(?P<name>' + _IDENT + r')[ \t]*=[ \t]*(?P<secret>' + _QUOTED + r'|\S+)'
         r'|^[ \t]*(?:-[ \t]+)?(?P<yname>' + _IDENT + r')[ \t]*:[ \t]*(?P<ysecret>' + _QUOTED + r'|\S+)'
-        r'(?=(?:[ \t]+#[^\n]*)?[ \t]*$)'
+        r'(?=(?:[ \t]+#[^\r\n]*)?[ \t]*\r?$)'
         r'|"(?P<jname>' + _IDENT + r')"[ \t]*:[ \t]*(?P<jsecret>' + _QUOTED + r'''|[^\s"',;}\]]+)''')
+_REDACTED = re.compile(r'\[REDACTED:[a-z0-9-]+\]')
 SECRET_NAME = re.compile(r'KEY|TOKEN|SECRET|PASSW(?:OR)?D', re.I)
 _NAME_WORD = re.compile(r'(?:KEY|TOKEN|SECRET|PASSW(?:OR)?D)S?\d*', re.I)
 
@@ -359,7 +369,7 @@ def _secret_words(name):
 
 def _env_check(m):
     value = m.group('secret') or m.group('ysecret') or m.group('jsecret') or ''
-    if value.startswith('[REDACTED:'): return False
+    if _REDACTED.fullmatch(value.strip('"\'')): return False  # an earlier rule took the whole value
     if m.group('yname') is not None: return _secret_words(m.group('yname'))
     return bool(SECRET_NAME.search(m.group('name') or m.group('jname') or ''))
 
@@ -1354,7 +1364,7 @@ def backfill_plan(root, sources=SOURCES, since=None, thread=None, scope=None):
         day['dest'], day['why'] = _destination(d, today, settings['backfill_remember_days'], bridge, scope)
     return {'today': today, 'since': first, 'days': dict(sorted(days.items())), 'skipped': skipped,
             'stats': {s: (n, m, len(ds)) for s, (n, m, ds) in stats.items()}, 'today_sessions': today_sessions,
-            'scope': scope, 'rewritten': rewritten}
+            'scope': scope, 'rewritten': rewritten, 'bases': last}
 
 
 def extract_text(day_sessions):
@@ -1412,7 +1422,8 @@ def backfill_write(plan, root):
         extract.write_text(extract_text(day['sessions']), encoding='utf-8')
         brief.write_text(BACKFILL_BRIEF.format(day=d, extract=extract), encoding='utf-8')
         manifest['days'][d] = {'report': f'day-{d}/report.md', 'dest': day['dest'],
-                               'sources': [{'source': s.source, 'id': s.id, 'marker': s.marker} for s, _ in day['sessions']]}
+                               'sources': [{'source': s.source, 'id': s.id, 'marker': s.marker,
+                                            'base': plan.get('bases', {}).get((s.source, s.id))} for s, _ in day['sessions']]}
         calls.append((d, ['scout', '--brief', str(brief), '--report', str(report), '--title', f'sstack memory backfill {d}']))
     (run / 'manifest.json').write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     return run, calls
@@ -1529,6 +1540,9 @@ def ingest(root, run):
         return _ingest(root, run, days, scope, run_id)
 
 
+_NO_BASE = object()
+
+
 def _marker_count(marker):
     try:
         return int(marker.split(':', 1)[0]) if isinstance(marker, str) else None
@@ -1536,12 +1550,18 @@ def _marker_count(marker):
         return None
 
 
-def _covers(have, want):
-    """Whether the ledger's marker `have` already covers a manifest source's marker `want`: it counts
-    more messages, or the same messages with the same prefix hash."""
+def _covers(have, want, base=_NO_BASE):
+    """Whether the ledger's marker `have` already covers a manifest source's marker `want`. `base` is
+    the ledger marker the plan started from: if the ledger still holds it, nothing was imported since
+    (a rewritten transcript included), so the source is new; if another run moved it on, that run
+    covers this one when it counted at least as many messages. Manifests without a base: by count."""
+    if have is None: return False
+    if have == want: return True
     h, w = _marker_count(have), _marker_count(want)
     if h is None or w is None: return False
-    return h > w or (h == w and have == want)
+    if base is not _NO_BASE:
+        return have != base and h >= w
+    return h > w
 
 
 def _ingest(root, run, days, scope, run_id=None):
@@ -1567,22 +1587,23 @@ def _ingest(root, run, days, scope, run_id=None):
                 dest = _destination(d, today, None, bridge, None)[0]  # re-check: done day, bridge, today
             digest = hashlib.sha256(summary.encode('utf-8')).hexdigest()
             key = import_key(root, run, run_id, d, scope)
+            keys = [key] if run_id else [key, f'{run.name}/{d}/{scope or "project"}']  # pre-run-id key format
             # Idempotence is per source row: rows this entry already wrote (by key, or the older
             # day/sha/dest tuple) mean the summary is written; a source the ledger already covers
             # for this scope (another run imported the same messages) gets no row and no summary.
-            mine = [r for r in rows if (r.get('key') == key if r.get('key') else
+            mine = [r for r in rows if (r.get('key') in keys if r.get('key') else
                                         (r.get('day'), r.get('sha256'), r.get('dest')) == (d, digest, dest))]
             present = {(r.get('source'), r.get('id')) for r in mine}
             last = {}
             for r in rows:
                 if ledger_scope(r) == target: last[(r.get('source'), r.get('id'))] = r.get('marker')
             missing = [s for s in sources if (s.get('source'), s.get('id')) not in present
-                       and not _covers(last.get((s.get('source'), s.get('id'))), s.get('marker'))]
+                       and not _covers(last.get((s.get('source'), s.get('id'))), s.get('marker'), s.get('base', _NO_BASE))]
             if (mine and not missing) or (sources and not missing):
                 lines.append(f'{d}: already imported' + ('' if mine else ' (its sessions are in the ledger)')); continue
             pointer = ', '.join(f"{s.get('source')}:{s.get('id')}" for s in sources)
             text = f"{summary}\n→ source {pointer or 'unknown'} (import {key})"
-            completed = bool(mine) or _holds_key(root, bridge, d, dest, key)
+            completed = bool(mine) or any(_holds_key(root, bridge, d, dest, k) for k in keys)
             if completed:
                 pass  # written by a run that died before its ledger rows: only the ledger is left
             elif dest == 'remember':
