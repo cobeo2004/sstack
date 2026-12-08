@@ -1,0 +1,1 @@
+{"thread":{"threadId":"thr-a","title":"a","branch":"main","worktreePath":"/repo","updatedAt":"2026-11-30T03:00:00.000Z"},"messages":[{"role":"user","runId":"r1","text":"t3-user-marker"},{"role":"system","runId":"r1","text":"t3-system-marker"},{"role":"assistant","runId":"r1","text":"t3-assistant-marker"}],"error":null}

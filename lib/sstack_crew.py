@@ -53,12 +53,64 @@ def read_roster(state):
 
 
 def expire_hires(roster):
-    changed = False
-    for member in roster.get('members', {}).values():
+    """Marks hires that never confirmed as lost; returns their names (empty when nothing changed)."""
+    lost = []
+    for name, member in roster.get('members', {}).items():
         if member.get('status') == 'hiring' and time.time() - member.get('hired', 0) >= LAUNCH_TIMEOUT + 30:
             member['status'] = 'lost'
-            changed = True
-    return changed
+            lost.append(name)
+    _EVENTS.extend(f'lost {name}' for name in lost)
+    return lost
+
+
+# ---- memory: optional, and never the reason a crew command fails ----------------------
+
+NOTE_LINE = 'Note decisions and handoffs with `sstack-crew note "…" --as {name}` before ending a turn.\n'
+_EVENTS = []  # automatic crew events; main() notes them once every crew lock is released
+
+
+def _memory_on(root):
+    try:
+        return root is not None and config.memory(config.load(root))['enabled']
+    except Exception as exc:  # a bad [memory] table is doctor's to report, not crew's
+        print(f'sstack-crew: memory: {exc}', file=sys.stderr)
+        return False
+
+
+def _memory_text(root, scopes):
+    """The scopes as `sstack-memory show` prints them, or '' when memory is off or empty."""
+    if not _memory_on(root):
+        return ''
+    try:
+        import sstack_memory
+        text = sstack_memory.show(root, scopes)
+    except Exception as exc:
+        print(f'sstack-crew: memory: {exc}', file=sys.stderr)
+        return ''
+    return '' if text.strip() == '## sstack memory' else text
+
+
+def _flush_events(root):
+    """Hired, lost, fired and disbanded go to the crew scope as `crew`. The crew lock and the
+    memory lock never nest: this runs only after the command has returned."""
+    texts = list(dict.fromkeys(_EVENTS))
+    _EVENTS.clear()
+    if not texts or not _memory_on(root):
+        return
+    try:
+        import sstack_memory
+        for text in texts:
+            sstack_memory.note(root, text, 'crew', author='crew')
+    except Exception as exc:
+        print(f'sstack-crew: memory: {exc}', file=sys.stderr)
+
+
+def _member_brief(root, name, caller, depth, memory):
+    return (f"Name: {name}; crew: {repo_key(root)}; parent: {caller}; depth: {depth}.\n"
+            f"Report to {caller} with `sstack-crew send {caller} … --as {name}`. "
+            f"When the user writes directly, log it with `sstack-crew send captain … --as {name}`. "
+            "Dispatch your own children through sstack as usual; they are not crew. Nothing polls.\n"
+            + (NOTE_LINE.format(name=name) if memory else ''))
 
 
 def write_roster(state, roster):
@@ -202,12 +254,24 @@ def resolve_member(root, name):
     raise config.ConfigError(f'{name}: file: member file not found')
 
 
+def local_captain(root):
+    return Path(root) / '.sstack' / 'local' / 'crew' / 'members' / 'captain.md'
+
+
+def local_untrusted(root, path):
+    """A `.sstack/local/` member file the repo controls: tracked by git (or git can't tell) in a repo
+    not in repos.txt. Crew ignores it, as if absent."""
+    return not config.trusted(Path(root)) and config.tracked(path)
+
+
 def resolve_captain(root):
     home, repo = member_paths(root)
-    local = Path(root) / '.sstack' / 'local' / 'crew' / 'members'
-    for directory in (local, *( [repo] if config.trusted(Path(root)) else [] ), home):
+    trusted = config.trusted(Path(root))
+    for directory in (local_captain(root).parent, *([repo] if trusted else []), home):
         path = directory / 'captain.md'
         if path.is_file():
+            if path == local_captain(root) and not trusted and config.tracked(path):
+                continue
             return path
     raise config.ConfigError('captain: file: member file not found; run sstack-crew init')
 
@@ -291,6 +355,10 @@ def _parser():
     p = sub.add_parser('resend'); p.add_argument('id'); p.add_argument('--as', dest='caller'); p.add_argument('--force', action='store_true')
     p = sub.add_parser('fire'); p.add_argument('name'); p.add_argument('--as', dest='caller')
     p = sub.add_parser('disband'); p.add_argument('--as', dest='caller')
+    p = sub.add_parser('note'); p.add_argument('text'); p.add_argument('--as', dest='caller')
+    p.add_argument('--crew', action='store_true')
+    p = sub.add_parser('adopt'); p.add_argument('name'); p.add_argument('--thread', required=True)
+    p.add_argument('--harness', required=True); p.add_argument('--as', dest='caller'); p.add_argument('--via', choices=('headless',))
     return parser
 
 
@@ -314,7 +382,7 @@ def _enabled_layer(root):
         if p.is_file():
             data = tomllib.loads(p.read_text(encoding='utf-8'))
             if isinstance(data.get('crew'), dict) and 'enabled' in data['crew']:
-                if name != 'repo' or config.trusted(root):
+                if not config.untrusted_layer(name, directory, root):
                     layer = name
     return 'environment' if 'SSTACK_CREW' in os.environ else layer
 
@@ -394,32 +462,11 @@ def _hire(root, state, cfg, options, adapter, args):
     member['path'] = path
     for warning in validate(cfg, adapter['toml'], member):
         print('WARN ' + warning)
+    memory = _memory_on(root)
+    remembered = _memory_text(root, ['crew', f'member:{args.name}']) if memory else ''
     with locked(state):
-        roster = read_roster(state); members = roster['members']; caller = _identity(roster, args.caller)
-        parent = members[caller]
-        if parent.get('status') != 'live':
-            raise config.ConfigError(f'{caller}: caller is not live')
-        if _hiring_ancestor(members, caller):
-            raise config.ConfigError(f'{caller}: an ancestor is being hired; retry after launch completes')
-        if caller != 'captain':
-            caller_file = parent.get('file')
-            if not caller_file or not parse_member(Path(caller_file)).get('can_hire'):
-                raise config.ConfigError(f'{caller}: can_hire: not allowed')
-        if expire_hires(roster):
-            write_roster(state, roster)
-        old = members.get(args.name)
-        if old and old.get('status') in ('live', 'hiring'):
-            raise config.ConfigError(f'{args.name}: already live')
-        if caller in descendants(members, args.name):
-            raise config.ConfigError(f'{args.name}: hire would create a parent cycle')
-        depth = member_depth(members, caller) + 1
-        subtree = descendants(members, args.name) if old else [args.name]
-        delta = depth - member_depth(members, args.name) if old else 0
-        too_deep = depth > options['max_depth'] or any(
-            member_depth(members, n) + delta > options['max_depth'] for n in subtree if n in members)
-        if too_deep or sum(v.get('status') in ('live', 'hiring') for n, v in members.items() if n != 'captain') >= options['max_live']:
-            event = _escalate(state, options, f'{caller}: hiring {args.name} exceeds a crew cap') if caller != 'captain' else None
-            raise _HireCap(event, members.get('captain'))
+        roster = read_roster(state); members = roster['members']
+        caller, depth, old, subtree = _join_checks(state, options, roster, args.name, args.caller)
         if args.file:
             target_dir.mkdir(parents=True, exist_ok=True)
             if not target.exists():
@@ -429,11 +476,8 @@ def _hire(root, state, cfg, options, adapter, args):
         tail = '\n'.join(json.dumps(e, ensure_ascii=False) for e in [e for e in _events(state) if args.name in (e.get('from'), e.get('to'))][-20:]) if old else ''
         skill = member.get('skill')
         skill_note = f"Read and follow {Path(__file__).resolve().parent.parent / 'skills' / skill / 'SKILL.md'}.\n" if skill and skill != 'none' else ''
-        brief = (f"{member['body']}\n\n{skill_note}Name: {args.name}; crew: {repo_key(root)}; parent: {caller}; depth: {depth}.\n"
-                 f"Report to {caller} with `sstack-crew send {caller} … --as {args.name}`. "
-                 f"When the user writes directly, log it with `sstack-crew send captain … --as {args.name}`. "
-                 "Dispatch your own children through sstack as usual; they are not crew. Nothing polls.\n\n"
-                 f"{note}\n\n{args.task or ''}\n{tail}\n")
+        brief = (f"{member['body']}\n\n{skill_note}{_member_brief(root, args.name, caller, depth, memory)}\n"
+                 f"{note}\n\n{args.task or ''}\n{remembered}{tail}\n")
         briefs = state / 'briefs'; briefs.mkdir(parents=True, exist_ok=True)
         (briefs / (args.name + '.md')).write_text(brief, encoding='utf-8')
         token = uuid.uuid4().hex
@@ -485,8 +529,117 @@ def _hire(root, state, cfg, options, adapter, args):
         detail = (r.stderr or r.stdout).strip() if r is not None and r.returncode else ''
         print(detail or error or 'crew hire returned no id' if r is not None else error or 'crew hire failed', file=sys.stderr)
         return 2
+    _EVENTS.append(f'hired {args.name} (parent {caller})')
     print(f'hired {args.name}: {id}')
     return 0
+
+
+def _join_checks(state, options, roster, name, asserted):
+    """The checks a new member passes before it joins (hire and adopt), under `locked(state)`:
+    caller identity and liveness, can_hire, live clash, parent cycle, depth and live caps.
+    Returns (caller, depth, old entry, subtree whose depths change)."""
+    members = roster['members']; caller = _identity(roster, asserted)
+    parent = members[caller]
+    if parent.get('status') != 'live':
+        raise config.ConfigError(f'{caller}: caller is not live')
+    if _hiring_ancestor(members, caller):
+        raise config.ConfigError(f'{caller}: an ancestor is being hired; retry after launch completes')
+    if caller != 'captain':
+        caller_file = parent.get('file')
+        if not caller_file or not parse_member(Path(caller_file)).get('can_hire'):
+            raise config.ConfigError(f'{caller}: can_hire: not allowed')
+    if expire_hires(roster):
+        write_roster(state, roster)
+    old = members.get(name)
+    if old and old.get('status') in ('live', 'hiring'):
+        raise config.ConfigError(f'{name}: already live')
+    if caller in descendants(members, name):
+        raise config.ConfigError(f'{name}: hire would create a parent cycle')
+    depth = member_depth(members, caller) + 1
+    subtree = descendants(members, name) if old else [name]
+    delta = depth - member_depth(members, name) if old else 0
+    too_deep = depth > options['max_depth'] or any(
+        member_depth(members, n) + delta > options['max_depth'] for n in subtree if n in members)
+    if too_deep or sum(v.get('status') in ('live', 'hiring') for n, v in members.items() if n != 'captain') >= options['max_live']:
+        event = _escalate(state, options, f'{caller}: hiring {name} exceeds a crew cap') if caller != 'captain' else None
+        raise _HireCap(event, members.get('captain'))
+    return caller, depth, old, subtree
+
+
+def _note(root, state, args):
+    """`sstack-crew note`: a member's own scope, or the crew scope for the Captain or --crew."""
+    import sstack_memory
+    with locked(state):
+        me = _identity(read_roster(state), args.caller)
+    if not config.memory(config.load(root))['enabled']:
+        print(sstack_memory.OFF)
+        return 3
+    text = sys.stdin.read() if args.text == '-' else args.text
+    try:
+        print(sstack_memory.note(root, text, 'crew' if args.crew or me == 'captain' else 'member:' + me, author=me))
+    except config.ConfigError:
+        raise
+    except Exception as exc:  # lock timeout, failed rename or any memory error: memory's exit 2
+        print(f'sstack-crew: memory: {exc}', file=sys.stderr)
+        return 2
+    return 0
+
+
+def _adopt(root, state, cfg, options, adapter, args):
+    """Registers an existing T3 thread as a live member, sends it its identity, then
+    backfills the thread into its member scope through sstack-memory's pipeline."""
+    _check_name(args.name, args.name)
+    if args.name == 'captain':
+        raise config.ConfigError('captain: name: reserved')
+    if args.harness not in cfg.get('harness', {}):
+        raise config.ConfigError(f'{args.name}: harness: unknown or disabled {args.harness!r}')
+    memory = _memory_on(root)
+    remembered = _memory_text(root, ['crew', f'member:{args.name}']) if memory else ''
+    home = member_paths(root)[0]
+    try:
+        path = resolve_member(root, args.name)
+    except config.ConfigError:
+        path = home / (args.name + '.md')
+    with locked(state):
+        roster = read_roster(state); members = roster['members']
+        caller, depth, old, subtree = _join_checks(state, options, roster, args.name, args.caller)
+        clash = next((n for n, m in members.items() if n != args.name and m.get('id') == args.thread
+                      and m.get('status') in ('live', 'hiring')), None)
+        if clash:
+            raise config.ConfigError(f'{args.thread}: thread is already crew member {clash}')
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'---\nharness: {args.harness}\n---\n', encoding='utf-8')
+            print(f'write {path}')
+        members[args.name] = {'id': args.thread, 'address': args.thread, 'ade': adapter['name'], 'parent': caller,
+                              'depth': depth, 'status': 'live', 'file': str(path), 'hired': time.time()}
+        for name in subtree:
+            members[name]['depth'] = member_depth(members, name)
+        write_roster(state, roster)
+        message = {'event': 'message', 'id': 'm-' + __import__('uuid').uuid4().hex[:8], 'ts': time.time(),
+                   'from': caller, 'to': args.name, 'group': None, 'kind': 'msg',
+                   'text': f"You have joined the project crew as {args.name}.\n"
+                           f"{_member_brief(root, args.name, caller, depth, memory)}{remembered}"}
+        append(state, message, options['log_max_mb'])
+        append(state, {'event': 'status', 'id': message['id'], 'ts': time.time(), 'status': 'pending', 'error': None}, options['log_max_mb'])
+    _EVENTS.append(f'hired {args.name} (parent {caller})')
+    print(f'adopted {args.name}: {args.thread}')
+    result = _deliver(state, options, adapter, message, members[args.name])
+    print(message['id'])
+    if not memory:
+        print('memory off: thread not backfilled; set [memory] enabled = true, then run '
+              f'sstack-memory backfill --source t3 --thread {args.thread} --scope member:{args.name}')
+        return result
+    argv = ['backfill', '--source', 't3', '--thread', args.thread, '--scope', f'member:{args.name}', '--yes']
+    try:  # the member is adopted either way: a memory error is a warning, never the exit code
+        import sstack_memory
+        code = sstack_memory.main(argv + (['--via', args.via] if args.via else []))
+    except BaseException as exc:
+        if isinstance(exc, KeyboardInterrupt): raise
+        code = f'{exc.__class__.__name__}: {exc}'
+    if code:
+        print(f'sstack-crew: memory: backfill failed ({code}); the member is adopted', file=sys.stderr)
+    return result
 
 
 def _crew_command(argv):
@@ -615,6 +768,7 @@ def _roster(state, options, adapter, as_json):
                         if existing and existing.get('id') == member['id']:
                             existing['status'] = 'lost'
                             write_roster(state, current)
+                            _EVENTS.append(f'lost {name}')
             except (OSError, ade.HookTimeout, subprocess.TimeoutExpired):
                 pass
         roster = read_roster(state)
@@ -656,6 +810,8 @@ def _fire(state, adapter, args, disband=False):
                 del roster['members'][name]
                 write_roster(state, roster)
                 continue
+            if not disband:
+                _EVENTS.append(f'fired {name}')
             if ade.crew_kind(adapter) == 'cli':
                 calls.append(ade.crew_stop_call(adapter, name, member['id']))
             else:
@@ -668,12 +824,22 @@ def _fire(state, adapter, args, disband=False):
             write_roster(state, roster)
         if disband:
             (state / 'roster.json').unlink(missing_ok=True)
+            _EVENTS.append('disbanded')
     if calls:
         print(json.dumps({'ade': adapter['name'], 'action': 'fire', 'calls': calls}))
         return 4
     return 0
 
 def main(argv=None):
+    _EVENTS.clear()
+    try:
+        return _main(argv)
+    finally:
+        if _EVENTS:
+            _flush_events(config.git_root(Path.cwd()))
+
+
+def _main(argv):
     import sstack_ade as ade
     args = _parser().parse_args(argv)
     try:
@@ -692,6 +858,8 @@ def main(argv=None):
         adapter, _ = ade.active(root, cfg, os.environ)
         if args.command == 'init':
             return _init(root, args.layer, adapter)
+        if args.command == 'note':
+            return _note(root, state, args)
         if options['enabled'] and args.command != 'roster' and (not adapter or ade.crew_kind(adapter) == 'none'):
             print('sstack-crew: no ADE with crew capability detected')
             return 5
@@ -729,6 +897,9 @@ def main(argv=None):
             note_path = adapter.get('crew_note_path')
             if note_path:
                 print('Crew note:\n' + note_path.read_text(encoding='utf-8'))
+            remembered = _memory_text(root, ['crew', 'member:captain'])
+            if remembered:
+                print(remembered, end='')
             print(json.dumps(roster, indent=2))
             for event in list(_events(state))[-20:]:
                 print(json.dumps(event, ensure_ascii=False))
@@ -749,6 +920,17 @@ def main(argv=None):
             return _roster(state, options, adapter, args.json)
         if args.command in ('fire', 'disband'):
             return _fire(state, adapter, args, args.command == 'disband')
+        if args.command == 'adopt':
+            if adapter['name'] != 't3':
+                print('sstack-crew: adopt supports T3 only')
+                return 5
+            try:
+                return _adopt(root, state, cfg, options, adapter, args)
+            except _HireCap as cap:
+                if cap.event and cap.captain and cap.captain.get('status') == 'live':
+                    _deliver(state, options, adapter, cap.event, cap.captain)
+                print('crew cap refused')
+                return 6
         raise config.ConfigError(f'{args.command}: not implemented')
     except ade.HookTimeout:
         print('sstack-crew: ADE call timed out', file=sys.stderr)

@@ -44,3 +44,10 @@ stop_at = ""                     # "" or local HH:MM; no new run starts after it
 # max_live = 8
 # max_pair_messages = 30
 # log_max_mb = 10
+
+# [memory]
+# enabled = false
+# inject_max_kb = 8
+# memory_max_kb = 64
+# backfill_since = "30d"
+# backfill_remember_days = 7

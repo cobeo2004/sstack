@@ -116,6 +116,12 @@ def _tiers(root):
     if repo and "url" in (_layer_data("repo", repo).get("decider") or {}):
         warn.append("[decider] url in the repo layer is ignored (the API key goes to it); "
                     "set it in ~/.sstack or .sstack/local")
+    local = dict(layers(root)).get("local")
+    if local and "url" in (_layer_data("local", local).get("decider") or {}):
+        import sstack_config as C
+        if C.untrusted_layer("local", local, root):
+            warn.append(f"[decider] url in .sstack/local/config.toml is ignored: "
+                        f"{C.ignored_why(local / 'config.toml', root)}")
     if via in ("jev", "openrouter"):
         from sstack_decider import _key  # the decider's own source: env, else ~/.sstack/.env
         if not _key("OPENROUTER_API_KEY"):
@@ -342,6 +348,12 @@ def _crew(root):
         data = C._read(path)
         if 'crew' in data and not C.trusted(root):
             warnings.append(f'ignored: {path} [crew]; add the repo to ~/.sstack/repos.txt')
+    local_dir = dict(layers(root)).get('local')
+    if local_dir and (path := local_dir / 'config.toml').is_file():
+        if 'crew' in C._read(path) and C.untrusted_layer('local', local_dir, root):
+            warnings.append(f'ignored: {path} [crew]: {C.ignored_why(path, root)}')
+    if root and (captain := crew.local_captain(root)).is_file() and crew.local_untrusted(root, captain):
+        warnings.append(f'ignored: {captain}: {C.ignored_why(captain, root)}')
     directories = crew.member_paths(root) if root else [home_dir() / 'crew/members']
     if root and not C.trusted(root):
         home, repo = directories
@@ -383,8 +395,18 @@ def _crew(root):
     live = sum(m.get('status') == 'live' for n, m in crew.read_roster(crew.state_dir(root)).get('members', {}).items() if n != 'captain') if root else 0
     return f"on ({crew._enabled_layer(root)}), start {options['start']}, ade {adapter['name']}, {live} live members"
 
+def _memory(root):
+    """`[memory]` resolves; with memory on, remember's state, the bridge and the injected KB (docs/spec/memory.md)."""
+    import sstack_memory
+    detail, warnings = sstack_memory.doctor_check(root)
+    if warnings:
+        raise Warn(f"{detail}; " + "; ".join(warnings))
+    return detail
+
+
 CHECKS = [("profile", _profile), ("config loads", _loads), ("no legacy files", _legacy), ("roles resolve", _roles), ("tiers", _tiers),
           ("stage variants", _variants), ("workflow", _workflow), ("overnight", _overnight), ("unattended", _unattended), ("crew", _crew),
+          ("memory", _memory),
           ("harness CLIs", _clis), ("active ADE", _ade), ("session harness", _session), ("hooks executable", _hooks),
           ("entry pointers", _pointers),
           ("skills resolve", _skills)]

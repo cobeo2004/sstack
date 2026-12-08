@@ -1,0 +1,15 @@
+{
+  "_source": "defined from cursor.com/docs/hooks (sessionStart input); not recorded",
+  "conversation_id": "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "generation_id": "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "session_id": "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "is_background_agent": false,
+  "composer_mode": "agent",
+  "hook_event_name": "sessionStart",
+  "model": "default",
+  "cursor_version": "2026.09.28",
+  "workspace_roots": [
+    "/repo"
+  ],
+  "transcript_path": null
+}

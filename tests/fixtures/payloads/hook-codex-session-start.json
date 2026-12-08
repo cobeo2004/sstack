@@ -1,0 +1,8 @@
+{
+  "_source": "defined from codex's hooks docs and remember's hooks.codex.json binding (SessionStart); not recorded",
+  "session_id": "019a0b1c-2d3e-7f40-8a51-6b7c8d9e0f12",
+  "transcript_path": "/home/transcripts/session.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+}

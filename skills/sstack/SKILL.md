@@ -5,8 +5,7 @@ description: Entry point for any engineering request (build, fix, refactor, spee
 
 # sstack
 
-The router for the sstack skill stack. Read this first on any engineering task,
-pick a route, then follow that skill.
+The router for the sstack skill stack. Read this first on any engineering task, pick a route, then follow that skill.
 
 `<sstack>` in every sstack skill means the sstack repo root: two levels up from
 this file's resolved path (skills are symlinked; resolve the link, e.g.
@@ -24,11 +23,12 @@ this file's resolved path (skills are symlinked; resolve the link, e.g.
    these this checkout lacks (`git worktree list --porcelain`, first entry). No product.md anywhere
    and more than a one-liner → say once that `setup` would create it, then carry on.
 4. Load accepted lessons from both scopes and follow them:
-   `<sstack>/bin/sstack-lessons list --status accepted --scope repo` and
-   `... --scope global`. Once the task's files are known, add `--paths <file>...`
-   so a lesson pinned to other files does not load. A line ending `[stale]` was
-   learned at a commit that has changed those files since: re-check it against the
-   code before following it, and drop or re-`reflect` it if it no longer holds.
+   `<sstack>/bin/sstack-lessons list --status accepted --scope repo` and `... --scope global`;
+   then run `<sstack>/bin/sstack-memory show --harness <h>` unless `## sstack memory` is already in
+   context (exit 3 = memory off: skip it). Once the task's files are known, add `--paths <file>...` to
+   the lessons list so a lesson pinned to other files does not load. A line ending `[stale]` was
+   learned at a commit that has changed those files since: re-check it against the code before
+   following it, and drop or re-`reflect` it if it no longer holds.
 5. Say back, in one or two sentences, the user's goal and the smallest change you
    expect to meet it. Don't wait for confirmation unless the evidence rules out
    what they asked for; then show it and stop.
@@ -59,12 +59,12 @@ this file's resolved path (skills are symlinked; resolve the link, e.g.
 | Best practices for this stack, "link skills to this repo" | `practices` |
 | Clean up a diff or prose before a PR | `unslop` |
 | Read or write the sstack wiki, "add this to the wiki", stale pages | `wiki` |
-| The user corrects you, you hit a dead end, "remember this" or "remember how X works" | `reflect` |
+| The user corrects you, you hit a dead end, "remember how X works" | `reflect` |
+| "Remember this", "note this", "what did we decide" (facts, decisions, in-flight state) | `memory` |
 | A fully specified one-line edit | do it, then the verification gate |
 
-Nothing fits → use `work` with the closest playbook and say which steps you
-dropped. Domain skills (framework, design, platform) are not sstack's: `practices`
-finds them for this repo and links them in `[practices]`.
+Nothing fits → use `work` with the closest playbook and say which steps you dropped. Domain skills
+(framework, design, platform) are not sstack's: `practices` finds them for this repo and links them in `[practices]`.
 
 ## Follow the steps
 

@@ -10,6 +10,7 @@
 | drive a device | the active ADE's note; else the repo's mobile runner (e.g. `maestro test`) from the shell |
 | post-edit hook | `PostToolUse` matcher `Edit\|Write` in `~/.claude/settings.json` → `<sstack>/bin/sstack-hook post-edit --harness claude`; a failing `check` (exit 2) is fed back (the installer prints the snippet) |
 | end-of-session hook | `SessionEnd` hook in `~/.claude/settings.json` → `<sstack>/bin/sstack-reflect-hook` (the installer prints the snippet) |
+| session-start hook | opt-in memory: `SessionStart` in `~/.claude/settings.json` → `<sstack>/bin/sstack-hook session-start --harness claude`, which prints the memory notes into context (`sstack-memory init` prints the snippet; nothing is printed while `[memory]` is off) |
 
 - Headless child: `claude -p --model <m>`; read-only roles use
   `--permission-mode plan` (set in `~/.sstack/harnesses/claude.toml`, synced from the template).

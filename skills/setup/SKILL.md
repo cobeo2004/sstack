@@ -43,7 +43,7 @@ install unasked. Typical rows: `product.md`, the sstack wiki seed, the wiki comm
 recommended, writes nothing; or `local only`), the `project.toml` keys (`brief`, `docs`, `verify`,
 `protected`, `graph`, one `[test.<surface>]` per surface), the ignore entries, the `AGENTS.md` row,
 the repo registration, the code graph, and the machine rows the audit found (instruction files,
-duplicate skills). Offer a crew mode row when the active environment supports it.
+duplicate skills). Offer a crew mode row when the active environment supports it, and a memory row.
 
 ## 3. Choose
 
@@ -58,7 +58,7 @@ the report says which were skipped.
 
 ## 4. Apply
 
-Only the chosen rows. For the crew mode row, run `<sstack>/bin/sstack-crew init`.
+Only the chosen rows. For the crew mode or memory rows, run `<sstack>/bin/sstack-crew init` / `<sstack>/bin/sstack-memory init`.
 
 1. **`.sstack/product.md`** from [templates/product.md](templates/product.md): what the app is, who
    it's for, the main flows, the surfaces and how they connect. **Link** the wiki index

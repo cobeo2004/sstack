@@ -1,7 +1,7 @@
 ---
 summary: How sstack_wiki, sstack_lessons and the dashboard share the wiki folder, and why lessons resolve differently
 paths: lib/sstack_wiki.py, lib/sstack_lessons.py, lib/sstack_skills.py, lib/sstack_ui.py, ui/pages/wiki.js
-updated: 1792bda
+updated: 27a3575
 ---
 # Wiki internals
 
@@ -24,3 +24,4 @@ updated: 1792bda
   `paths` would name files of no repo in particular.
 
 The dashboard reads the same folder; see [dashboard-file-safety](dashboard-file-safety.md).
+`sstack-memory recall` and `promote` read and write pages through this module too; see [memory](memory.md).

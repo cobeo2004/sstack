@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Turn the user's corrections and the agent's dead ends into lessons so mistakes aren't repeated, and turn repeated lessons into structural edits (a skill, AGENTS.md, a check) instead of more notes. Use on "reflect", "/reflect", "remember this", "remember how X works", after the user corrects you, or at the end of a task that hit a dead end.
+description: Turn the user's corrections and the agent's dead ends into lessons so mistakes aren't repeated, and turn repeated lessons into structural edits (a skill, AGENTS.md, a check) instead of more notes. Use on "reflect", "/reflect", "remember how X works", "remember this" when it is a correction or how-to (a plain fact or decision goes to `memory`), after the user corrects you, or at the end of a task that hit a dead end.
 ---
 
 # reflect

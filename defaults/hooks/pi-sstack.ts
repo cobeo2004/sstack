@@ -13,6 +13,18 @@ function hook(event: string, payload: object) {
 }
 
 export default function (pi: any) {
+  // Memory (opt-in): pi's session_start has no return channel, so the notes go out with the first
+  // prompt of each session as a hidden message. sstack-hook prints nothing when [memory] is off.
+  let injected = false;
+  pi.on("session_start", async () => { injected = false; });
+  pi.on("before_agent_start", async (_event: any, ctx: any) => {
+    if (injected) return undefined;
+    injected = true;
+    const r = hook("session-start", { cwd: ctx.cwd, session_file: ctx.sessionManager?.getSessionFile?.() });
+    const text = r.status === 0 ? (r.stdout ?? "").trim() : "";
+    if (!text) return undefined;
+    return { message: { customType: "sstack-memory", content: text, display: false } };
+  });
   pi.on("tool_result", async (event: any, ctx: any) => {
     if (event.toolName !== "edit" && event.toolName !== "write") return undefined;
     const r = hook("post-edit", {

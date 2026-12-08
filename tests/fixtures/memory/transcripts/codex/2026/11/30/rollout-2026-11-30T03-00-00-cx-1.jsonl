@@ -1,0 +1,7 @@
+{"timestamp":"2026-11-30T03:00:00Z","type":"session_meta","payload":{"id":"cx-1","cwd":"/repo","originator":"codex_cli_rs"}}
+{"timestamp":"2026-11-30T03:00:01Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"codex-developer-marker"}]}}
+{"timestamp":"2026-11-30T03:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>codex-env-marker</environment_context>"}]}}
+{"timestamp":"2026-11-30T03:00:03Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"codex-user-marker"}]}}
+{"timestamp":"2026-11-30T03:00:04Z","type":"event_msg","payload":{"type":"agent_message","message":"codex-event-marker"}}
+{"timestamp":"2026-11-30T03:00:05Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}
+{"timestamp":"2026-11-30T03:00:06Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"codex-assistant-marker"}]}}

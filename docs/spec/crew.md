@@ -14,6 +14,10 @@
 | `roster` | `--json` | checks each member through the ADE, including the Captain unless it is the current thread or has an Orca session address (whose liveness is unknown), marks unreachable `lost`, prints table |
 | `fire <name>` | `--as <me>` | stops member + its hires (children first), drops them from roster |
 | `disband` | `--as <me>` (captain only) | fires everyone, deletes `roster.json`, keeps the log |
+| `note <text|->` | `--as <me>` `--crew` | `sstack-memory note` into `member:<me>`, or the `crew` scope for the Captain or with `--crew`, author `<me>`; prints the note id. Memory off → exit 3 with memory's one line (`memory off: set [memory] enabled = true`); a memory lock timeout or failed rename → exit 2 |
+| `adopt <name>` | `--thread <id>` `--harness <h>` (both required) `--as <me>` `--via headless` | T3 only (another ADE → exit 5 `adopt supports T3 only`). Under the lock, runs hire's checks (name, reserved `captain`, caller live and `can_hire`, caps → exit 6, live clash, parent cycle) and refuses a thread already on the roster; writes a `live` member with `id` = `address` = the thread id, and a `~/.sstack/crew/members/<name>.md` stub (`harness: <h>`) when no member file resolves. After the lock: sends the identity message (as `send`), then runs `sstack-memory backfill --source t3 --thread <id> --scope member:<name> --yes` (plus `--via headless`), which prints the dispatch line; the member-scope backfill includes today's messages. Any memory error (a
+crash included) prints `sstack-crew: memory: backfill failed (…); the member is adopted` and never changes the
+exit code. Memory off → no backfill, one line says how to run it later. Exit = the delivery's |
 
 Caller identity: `--as` wins; else match `T3CODE_THREAD_ID` / `ORCA_AGENT_SESSION_ID` against roster
 ids; else exit 1 `who are you? pass --as <name>`.
@@ -26,12 +30,23 @@ ids; else exit 1 `who are you? pass --as <name>`.
 **Off gate** (R2, R29): with crew off, `status` exits 3 printing exactly one line:
 `sstack-crew: crew is off; set [crew] enabled = true (or SSTACK_CREW=1), see docs/guide/crew.md`
 plus `; <n> live members: roster, fire and disband still work` when the roster has live members.
-`init`, `roster`, `fire`, `disband` run while off; `captain`, `hire`, `send`, `resend` exit 3.
+`init`, `roster`, `fire`, `disband` run while off; `captain`, `hire`, `send`, `resend`, `note`, `adopt` exit 3.
 
 **State** `~/.sstack/crew/<key>/` (`<key>` = `<sanitized primary dir name>-<sha256(str(primary.resolve()), casefolded on Windows)[:8]>`;
 the `-hash` suffix means a key never equals `members`): `roster.json`, `log.jsonl`, `log.jsonl.1`,
 `log.jsonl.2`, `crew.lock`, `briefs/<name>.md`, `hook/` (`SSTACK_HOOK_STATE` for crew caps).
 Outside git → exit 1 `crew needs a git repo`.
+
+**Memory** (R20–R22, only with `[memory]` on; [memory.md](memory.md)): crew notes live under
+`~/.sstack/memory/<key>/` (same `<key>`): `crew.md` and `member-<name>.md`. A hire or re-hire brief
+gets the `crew` and `member:<name>` scopes as `sstack-memory show` prints them (within
+`inject_max_kb`) before the log tail, plus one line telling the member to note decisions and
+handoffs with `sstack-crew note "…" --as <name>` before ending a turn; `captain` prints the `crew` and
+`member:captain` scopes after the crew note. Automatic events are crew-scope notes by `crew`, written
+after every crew lock is released: `hired <name> (parent <p>)` (hire and adopt), `lost <name>`
+(roster check or an expired reservation), `fired <name>`, `disbanded`. Memory off → none of this;
+briefs are byte-identical to the memory-less ones. A memory error is printed to stderr and never
+changes a crew exit code.
 
 **roster.json** `{"version":1,"repo":key,"path":"<primary>","members":{name:{"id","address","ade",
 "parent","depth","status":"hiring|live|lost","file","hired"}}}`; captain is the member named `captain`.
@@ -55,7 +70,11 @@ adapter's `[models.<harness>]` or used with that harness by any role/tier in the
 false). Unknown key, missing `---`, bad value → `ConfigError("<path>: <field>: <why>")`. Name
 `[a-z0-9][a-z0-9-]{0,31}`; `all`, `idle` reserved; `captain` only for `captain.md`.
 `*.md.sample` and invalid member filenames are never loaded; doctor warns about invalid filenames. Doctor warns with the count of invalid log lines skipped.
-The local layer's `crew/members/captain.md` wins even in an untrusted repo; the local layer is trusted.
+The local layer's `crew/members/captain.md` wins, also in an untrusted repo, while git ignores it. In a repo
+not in repos.txt, a `captain.md` that git tracks (or whose tracked state git can't tell: git missing, a
+timeout, a corrupt index) is repo-controlled: it is ignored as if absent (the repo or home captain is
+used) and doctor WARNs `ignored: <path>: the file is tracked by git; …` or `… could not check whether
+.sstack/local/crew/members/captain.md is tracked`. It is the only local member file crew reads.
 
 **Caps** depth: captain 0, hire by X → X.depth+1, refused if > `max_depth`. live: live non-captain
 members ≥ `max_live` → refused. Both: exit 6 + escalation to captain (unless caller is captain).
@@ -66,7 +85,11 @@ or cyclic entries, and stops descendants before their parents where possible.
 **Config** `[crew]`: `enabled` false, `start` `"manual"`, `max_depth` 3, `max_live` 8,
 `max_pair_messages` 30, `log_max_mb` 10. Accessor `crew(cfg, env)` → dict incl. `"enabled"`;
 `SSTACK_CREW` in env: `"1"`/`"0"` override, anything else → ConfigError. R31: `load()` drops a
-repo-layer `[crew]` table when `not trusted(root)`.
+repo-layer `[crew]` table when `not trusted(root)`, and a local-layer `[crew]` (and `[memory]`) table when
+`.sstack/local/config.toml` is tracked by git (`git ls-files --error-unmatch`, run only when that file has
+one of those tables or a `[decider] url`); inside a git work tree an undecidable check (git missing, a
+timeout, any failure but "did not match") counts as tracked. doctor WARNs for both, with `could not check
+whether .sstack/local/config.toml is tracked` for the undecidable case.
 
 **ADE capability** (data-driven, R3): `ades/crew/<adapter-name>.toml` contains top-level `kind = "cli" | "hook" | "none"`; the independently layered `ades/crew/<adapter-name>.md` holds the crew note. Both use home → repo → local precedence over template fallback. A user adapter can provide its own capability file.
 - ades/crew/t3.toml: `kind = "cli"`; `[hire] cmd = ["{cli}","thread","start","--json","--provider",

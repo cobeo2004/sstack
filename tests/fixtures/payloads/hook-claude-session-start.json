@@ -1,0 +1,8 @@
+{
+  "_source": "defined from Claude Code's hooks docs (SessionStart); not recorded",
+  "session_id": "0b5c6d7e-1111-4222-8333-944455566677",
+  "transcript_path": "/home/transcripts/session.jsonl",
+  "cwd": "/repo",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+}

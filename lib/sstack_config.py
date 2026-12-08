@@ -6,6 +6,7 @@ tiers/ ades/ (one file per thing, replaced whole). <sstack>/defaults is the prof
 `sstack-config sync` copies into home; at runtime only its code files (steps/*/run.sh, ades/*.hook)
 are read, as a fallback when no layer has one."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -92,6 +93,71 @@ def trusted(root: Path) -> bool:
     return bool({str(root.resolve()), str(_primary(root).resolve())} & entries)
 
 
+TRUST_TABLES = ("crew", "memory")  # tables a repo-controlled layer may set only when trusted
+
+
+def _in_work_tree(directory: Path) -> bool:
+    """Whether `directory` sits in a git work tree, by looking for `.git` up the tree (no git needed)."""
+    return any((d / ".git").exists() for d in (directory, *directory.parents))
+
+
+def tracked_state(path: Path) -> str:
+    """"tracked", "untracked" or "unknown" for `path` (`git ls-files --error-unmatch`). Not in a git
+    work tree at all is "untracked"; inside one, anything but a clean "did not match" (git missing,
+    a timeout, a corrupt index) is "unknown". Not cached: `git add` changes the answer without
+    touching the file."""
+    if not path.is_file() or not _in_work_tree(path.parent):
+        return "untracked"
+    try:
+        r = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch", "--", path.name],
+                           capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if r.returncode == 0:
+        return "tracked"
+    if r.returncode == 1 and b"did not match" in (r.stderr or b""):
+        return "untracked"
+    return "unknown"
+
+
+def tracked(path: Path) -> bool:
+    """Whether a `.sstack/local/` file must count as repo-controlled: git tracks it, or git can't say
+    (fail closed). Such a file is no more trusted than the repo layer."""
+    return tracked_state(path) != "untracked"
+
+
+def ignored_why(path: Path, root: Path | None) -> str:
+    """Doctor's reason a tracked (or undecidable) local file is ignored."""
+    if tracked_state(path) == "tracked":
+        return "the file is tracked by git; untrack it (git rm --cached) and add .sstack/local/ to .gitignore"
+    try:
+        rel = path.relative_to(root).as_posix() if root else str(path)
+    except ValueError:
+        rel = str(path)
+    return f"could not check whether {rel} is tracked"
+
+
+def _sensitive(data: dict) -> bool:
+    """A layer that sets something only a trusted layer may: [crew], [memory] or [decider] url."""
+    return any(t in data for t in TRUST_TABLES) or (isinstance(data.get("decider"), dict) and "url" in data["decider"])
+
+
+def untrusted_layer(name: str, directory: Path, root: Path | None, data: dict | None = None) -> bool:
+    """True when this layer's [crew] and [memory] tables and [decider] url must be ignored: the repo
+    layer of a repo not in repos.txt, or a local layer whose config.toml is tracked by git or whose
+    tracked state git can't tell (only checked when `data`, the file's tables, sets one of them)."""
+    if root is None:
+        return False
+    if name == "repo":
+        return not trusted(root)
+    if name == "local":
+        if data is not None and not _sensitive(data):
+            return False
+        return tracked(directory / "config.toml")
+    return False
+
+
 def layers(root: Path | None) -> list[tuple[str, Path]]:
     """[(name, dir)] lowest first: home, then repo and local when in a git repo."""
     out = [("home", home_dir())]
@@ -167,11 +233,14 @@ def load(root: Path | None, _ls: list | None = None) -> dict:
     plus config.toml keys (ade, dispatch, rules, reflect, routing)}. ADEs: see ades().
     `_ls` reads a different [(name, dir)] stack, for validating a staged layer."""
     cfg: dict = {}
+    dirs = dict(_ls or layers(root))
     for name, data in _layer_datas(root, _ls):
-        if name == "repo" and isinstance(data.get("decider"), dict):  # the API key goes to this url
+        untrusted = _sensitive(data) and untrusted_layer(name, dirs[name], root, data)
+        if (name == "repo" or untrusted) and isinstance(data.get("decider"), dict):  # the API key goes to this url
             data["decider"].pop("url", None)
-        if name == "repo" and "crew" in data and root is not None and not trusted(root):
-            data.pop("crew")
+        if untrusted:
+            for table in TRUST_TABLES:
+                data.pop(table, None)
         cfg = merge(cfg, data)
     if "harness" in cfg:
         cfg["harness"] = {k: v for k, v in cfg["harness"].items() if v.get("enabled") is not False}
@@ -224,6 +293,30 @@ def crew(cfg: dict, env=None) -> dict:
             raise ConfigError("SSTACK_CREW must be 0 or 1")
         values["enabled"] = env["SSTACK_CREW"] == "1"
     return values
+
+MEMORY_DEFAULTS = {"enabled": False, "inject_max_kb": 8, "memory_max_kb": 64,
+                   "backfill_since": "30d", "backfill_remember_days": 7}
+
+
+def memory(cfg: dict, env=None) -> dict:
+    env = os.environ if env is None else env
+    table = cfg.get("memory", {})
+    if not isinstance(table, dict):
+        raise ConfigError("[memory] must be a table")
+    values = {**MEMORY_DEFAULTS, **{k: table[k] for k in MEMORY_DEFAULTS if k in table}}
+    if type(values["enabled"]) is not bool:
+        raise ConfigError("[memory] enabled must be true or false")
+    for key in ("inject_max_kb", "memory_max_kb", "backfill_remember_days"):
+        if type(values[key]) is not int or values[key] < 1:
+            raise ConfigError(f"[memory] {key} must be a positive integer")
+    if not isinstance(values["backfill_since"], str) or not re.fullmatch(r"\d+[dwm]", values["backfill_since"]):
+        raise ConfigError("[memory] backfill_since must be a number followed by d, w or m")
+    if "SSTACK_MEMORY" in env:
+        if env["SSTACK_MEMORY"] not in ("0", "1"):
+            raise ConfigError("SSTACK_MEMORY must be 0 or 1")
+        values["enabled"] = env["SSTACK_MEMORY"] == "1"
+    return values
+
 
 def source(root: Path | None, kind: str, name: str | None, _ls: list | None = None) -> tuple[str, Path] | None:
     """(layer, path) of the file that wins for one thing: kind = config | project | harnesses |
