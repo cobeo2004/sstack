@@ -46,9 +46,9 @@ updated: 3f9c2ab
 
 - `summary`: one line, at most 120 characters. It becomes the page's line in `index.md`.
 - `paths`: the globs the page is about, separated by `, ` (comma and space).
-- `updated`: the commit the page was last checked against (`git rev-parse --short HEAD`). When a
-  file matching `paths` changed since that commit, the page is stale, and its index line ends
-  ` [stale]`.
+- `updated`: required for repo pages, set by `sstack-wiki stamp` to the short SHA of HEAD when
+  checked against the code, not the doc commit. It must be 4–40 hex characters. Global pages and
+  `lessons.md` are exempt. A change under `paths` makes the page stale.
 
 Link pages with ordinary relative links, `[tokens](tokens.md)`. Links inside code spans and code
 blocks don't count, and neither do URLs. A link to a missing page inside the wiki folder is a
@@ -63,15 +63,17 @@ prints the pages that link to a page. `sstack-wiki lint` checks links, the index
 
 ```sh
 mkdir -p .sstack/wiki
-printf -- '---\nsummary: How sessions are minted\npaths: lib/auth/**\nupdated: %s\n---\n\nTokens: [tokens](tokens.md).\n' "$(git rev-parse --short HEAD)" > .sstack/wiki/auth.md
+printf -- '---\nsummary: How sessions are minted\npaths: lib/auth/**\n---\n\nTokens: [tokens](tokens.md).\n' > .sstack/wiki/auth.md
 printf -- '---\nsummary: Token format and rotation\n---\n\nUsed by [auth](auth.md).\n' > .sstack/wiki/tokens.md
-sstack-wiki index
+sstack-wiki stamp auth tokens
 sstack-wiki backlinks tokens
 sstack-wiki lint
 ```
 
 ```text
 # expect
+stamped auth.md updated=…
+stamped tokens.md updated=…
 wrote <repo>/.sstack/wiki/index.md (2 pages, 0 stale)
 auth.md
 lint: 0 errors, 0 warnings
@@ -82,7 +84,7 @@ Lint prints `ERROR` lines, then `WARN` lines, then a count, and exits 1 when the
 ```sh
 mkdir -p .sstack/wiki
 printf -- '---\nsummary: A page with a dead link\n---\n\nSee [gone](gone.md).\n' > .sstack/wiki/a.md
-sstack-wiki index
+sstack-wiki stamp a
 sstack-wiki lint   # exit 1
 ```
 
@@ -96,7 +98,96 @@ Errors are a broken link, a cross-scope link, and an `index.md` that is out of s
 characters, a page over 150 lines, a page with no frontmatter summary, stale markers in `index.md`
 that are out of date (`WARN index.md: stale markers out of date; run sstack-wiki index`), and an old
 lessons file next to the wiki copy. A commit that touches a page's `paths` makes lint warn until you
-re-check the page, update its `updated`, and run `index` again.
+re-check the page and stamp it. Missing or malformed `updated` and edits without a new stamp are
+errors. An unresolvable SHA and stale paths warn; `--strict` makes them errors. Use `--base REF`
+to compare against the merge-base rather than HEAD.
+
+`stamp --all` selects missing, malformed and stale stamps; `--force` permits dirty files under a
+page's paths. Stamping refuses dirty paths by default, invalid names, `lessons.md`, global scope,
+and a repo without a commit. `history <page>` lists committed versions. `revert <page>` restores
+the previous version, `revert <page> --to SHA` selects the newest version checked at or before a
+code commit, and `revert <page> --commit SHA` selects a document commit. Revert refuses a page whose file differs from HEAD (including untracked, ignored and
+assume-unchanged edits), invalid names, a symlinked `index.md` and missing versions; repo scope changes the page and generated index in the working tree without staging or committing them.
+History and revert outside a git repo exit 1.
+
+## Keeping `updated` honest
+
+```sh
+mkdir -p .sstack/wiki
+printf -- '---\nsummary: How deploys run\n---\n\nShip it.\n' > .sstack/wiki/deploy.md
+sstack-wiki lint   # exit 1
+sstack-wiki stamp deploy
+git add .sstack/wiki
+git commit -qm "wiki: deploy"
+printf 'Roll back with the previous tag.\n' >> .sstack/wiki/deploy.md
+sstack-wiki lint   # exit 1
+sstack-wiki stamp deploy
+sstack-wiki lint
+```
+
+```text
+# expect
+ERROR deploy.md: no updated; run sstack-wiki stamp deploy
+stamped deploy.md updated=…
+ERROR deploy.md: changed since HEAD but updated is still …; re-check it and run sstack-wiki stamp deploy
+stamped deploy.md updated=…
+lint: 0 errors, 1 warnings
+```
+
+## History and revert
+
+```sh
+mkdir -p .sstack/wiki
+printf -- '---\nsummary: How deploys run\n---\n\nv1\n' > .sstack/wiki/deploy.md
+sstack-wiki stamp deploy
+git add .sstack/wiki
+git commit -qm "wiki: deploy v1"
+printf -- '---\nsummary: How deploys run\n---\n\nv2\n' > .sstack/wiki/deploy.md
+sstack-wiki stamp deploy
+git add .sstack/wiki
+git commit -qm "wiki: deploy v2"
+sstack-wiki history deploy
+sstack-wiki revert deploy
+sstack-wiki revert deploy   # exit 1
+```
+
+```text
+# expect
+… … updated=…
+… … updated=…
+restored deploy.md from … (updated=…)
+```
+
+## Global wiki history
+
+The global wiki is its own local git repo, created on the first sstack write. Every lessons write,
+global index or revert, and `sstack-memory promote --wiki global` commits the whole folder, including
+hand edits. There is no remote or push. A failed commit only warns. Use `history` and
+`revert --commit` with `--scope global`.
+
+```sh
+sstack-config sync >/dev/null
+sstack-lessons add --scope global "Prefer small PRs"
+git -C "$HOME/.sstack/wiki" log --format=%s
+```
+
+```text
+# expect
+sstack: lessons.md
+```
+
+## In CI
+
+Fetch full history for merge-base and stamps:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- run: sstack-wiki lint --base origin/main --strict
+```
+
+On upgrade, run `sstack-wiki stamp --all` once per repo.
 
 `index` with no wiki folder exits 1. `lint` with no wiki folder prints `lint: no wiki at <dir>` and
 exits 0.
@@ -106,7 +197,9 @@ exits 0.
 `setup` asks whether to commit the wiki. Committed (recommended) writes nothing extra: the pages
 are ordinary files in `.sstack/wiki/`. Local only adds `.sstack/wiki/` to `.git/info/exclude` (or
 `.gitignore` if you prefer). `.git/info/exclude` is shared by every worktree of the repo, so a local
-only wiki is hidden in all of them, and worktrees read the primary checkout's pages.
+only wiki is hidden in all of them, and worktrees read the primary checkout's pages. The
+"changed but `updated` is still" check, `history` and `revert` need committed wiki pages; lint enforces `updated` only after the repo has
+a commit.
 
 ## Lessons inside the wiki
 
@@ -133,8 +226,7 @@ The `wiki` skill says when a page is worth writing and what belongs in it. These
 - `reflect` writes descriptive findings as pages, and so does "remember how X works".
 - `how` and `why` offer to save an answer the code alone doesn't show.
 
-Writes are direct, with no pending queue: a page is edited like any file, then `sstack-wiki index`
-and `lint` run.
+Writes are direct, with no pending queue: edit the page, run `sstack-wiki stamp` and then `lint`.
 
 ## How to change this
 

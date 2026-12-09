@@ -15,7 +15,7 @@ on `--via headless`) · 3 memory off (prints one line naming `[memory] enabled`)
 | `note` | `TEXT` (or `-` = stdin), `--scope project\|global\|crew\|member:<name>`, `--replace`, `--as NAME` | verbatim body; refuses (exit 1) a body line that matches the entry-header regex |
 | `show` | `--scope S` (repeatable; default project+global), `--harness claude\|codex\|cursor\|pi`, `--max-kb N` | first line `## sstack memory`; newest first; last 3 history days; on pi/cursor `--harness` adds remember files; pointer line when truncated |
 | `recall` | `TERMS…`, `--source memory,history,ledger,wiki,lessons,remember`, `--json` | case-insensitive AND of terms per line; every hit `<source>:<path>:<line>: text`; exit 0 even with no hits |
-| `promote` | `ID`, `--page NAME`, `--wiki repo\|global` (default repo), `--create --summary TEXT`, `--yes` | without `--yes`: preview, writes nothing; missing page without `--create`: exit 1, nothing written |
+| `promote` | `ID`, `--page NAME`, `--wiki repo\|global` (default repo), `--create --summary TEXT`, `--yes` | without `--yes`: preview, writes nothing; missing page without `--create`: exit 1, nothing written; global: no `updated`, the wiki repo is auto-committed |
 | `backfill` | `--since Nd\|Nw\|Nm`, `--source t3,claude,codex,cursor,pi`, `--thread ID`, `--scope member:<n>`, `--yes`, `--ingest [RUN]`, `--via headless` | dry run by default (see Backfill command) |
 | `bridge` | (internal; payload JSON on stdin, `--foreground`) | called by `sstack-hook session-end`; documented in the spec only |
 

@@ -656,17 +656,14 @@ def promote(root, ident, page, scope='repo', create=False, summary=None, yes=Fal
         if not yes:
             print(f'Promote {ident} to {scope} wiki page {page}:\n{addition}', end='')
             return
-        commit = wiki.head_commit(root) or ''
+        commit = (wiki.head_commit(root) or '') if scope == 'repo' else None
         if prior is None:
-            content = f'---\nsummary: {summary}\npaths: \nupdated: {commit}\n---\n\n# {page}\n\n[Index](index.md)\n\n## From memory\n\n{addition}'
+            stamp = f'updated: {commit}\n' if scope == 'repo' else ''
+            content = f'---\nsummary: {summary}\npaths: \n{stamp}---\n\n# {page}\n\n[Index](index.md)\n\n## From memory\n\n{addition}'
         else:
             content = prior
-            if content.startswith('---\n'):
-                end = content.find('\n---', 4)
-                if end >= 0:
-                    meta = content[:end]
-                    meta = re.sub(r'^updated:.*$', 'updated: ' + commit, meta, flags=re.M) if re.search(r'^updated:', meta, re.M) else meta + '\nupdated: ' + commit
-                    content = meta + content[end:]
+            if scope == 'repo' and commit:
+                content = wiki.set_updated(content, commit)
             if re.search(r'^## From memory[ \t]*$', content, re.M):
                 content = re.sub(r'(^## From memory[ \t]*\n)', lambda m: m.group(1) + '\n' + addition, content, count=1, flags=re.M)
             else:
@@ -676,9 +673,12 @@ def promote(root, ident, page, scope='repo', create=False, summary=None, yes=Fal
             pages = wiki.load(directory)
             _atomic_write(index, wiki.render_index(pages, wiki.stale_names(pages, root if scope == 'repo' else None)))
             errors, _ = wiki.lint(directory, scope, root)
+            errors = [e for e in errors if e.startswith((f'{page}.md:', 'index.md:'))]
             if errors: raise config.ConfigError('wiki lint failed: ' + '; '.join(errors))
             updated = entry[:match.end()] + f'→ promoted to {scope} wiki page {page}\n\n'
             _atomic_write(path, original.replace(entry, updated, 1))
+            if scope == 'global':
+                wiki.commit_global(f'promote {ident} to {page}.md')
         except Exception:
             for dest, old in ((target, prior), (index, old_index)):
                 if old is None: dest.unlink(missing_ok=True)

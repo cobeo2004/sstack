@@ -46,6 +46,41 @@ class DoctorBase(TempEnv):
         self.assertEqual(left, ["index.jsonl"])
 
 
+class GlobalWiki(DoctorBase):
+    def test_absent_and_not_repo(self):
+        import sstack_doctor as doctor
+        self.assertEqual(doctor._wiki(self.root), 'none yet')
+        d = self.home / '.sstack/wiki'
+        d.mkdir(parents=True)
+        with self.assertRaises(doctor.Warn):
+            doctor._wiki(self.root)
+
+    def test_clean_and_dirty(self):
+        import sstack_doctor as doctor
+        import sstack_wiki as wiki
+        d = self.home / '.sstack/wiki'
+        d.mkdir(parents=True)
+        (d / 'page.md').write_text('x', encoding='utf-8')
+        self.assertTrue(wiki.commit_global('page.md'))
+        self.assertIn('(git, clean)', doctor._wiki(self.root))
+        (d / 'page.md').write_text('y', encoding='utf-8')
+        with self.assertRaises(doctor.Warn):
+            doctor._wiki(self.root)
+
+    def test_untracked_hidden_by_config_is_dirty(self):
+        import subprocess
+        import sstack_doctor as doctor
+        import sstack_wiki as wiki
+        d = self.home / '.sstack/wiki'
+        d.mkdir(parents=True)
+        (d / 'page.md').write_text('x', encoding='utf-8')
+        self.assertTrue(wiki.commit_global('initial'))
+        subprocess.run(['git', '-C', str(d), 'config', 'status.showUntrackedFiles', 'no'], check=True)
+        (d / 'draft.md').write_text('draft', encoding='utf-8')
+        with self.assertRaises(doctor.Warn):
+            doctor._wiki(self.root)
+
+
 class StaticTests(DoctorBase):
     def test_all_pass(self):
         self.glob_cfg(roles())
@@ -504,3 +539,15 @@ class StaleOrder(DoctorBase):
         code, out, _ = self.doctor()
         self.assertEqual(code, 1)
         self.assertIn('FAIL roles resolve:', out)
+
+
+class GlobalWikiBrokenGit(DoctorBase):
+    def test_broken_git_under_parent_repo_warns(self):
+        import subprocess
+        import sstack_doctor as doctor
+        subprocess.run(['git', 'init', '-q', str(self.home)], check=True)
+        d = self.home / '.sstack/wiki'
+        (d / '.git').mkdir(parents=True)
+        with self.assertRaises(doctor.Warn) as cm:
+            doctor._wiki(self.root)
+        self.assertIn('not its own repo', str(cm.exception))

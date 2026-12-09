@@ -33,8 +33,11 @@ class ConfigError(Exception):
 
 
 def git_root(cwd: Path) -> Path | None:
-    r = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
     return Path(r.stdout.strip()) if r.returncode == 0 else None
 
 
