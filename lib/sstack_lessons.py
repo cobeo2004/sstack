@@ -1,5 +1,6 @@
 """Lessons store: one Markdown file per scope, one lesson per line. Unknown lines are kept as-is."""
 import argparse
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from sstack_config import ConfigError, git_root, home_dir, load, repo_file
 # head_commit and changed_since moved to sstack_wiki; re-exported for sstack-reflect-hook and older callers
-from sstack_wiki import changed_since, head_commit, legacy_lessons, match_any as _match, stale, wiki_dir  # noqa: F401
+from sstack_wiki import changed_since, commit_global, head_commit, legacy_lessons, match_any as _match, stale, wiki_dir  # noqa: F401
 
 LINE = re.compile(r"^- \[(pending|accepted|encoded)\] seen=(\d+) id=(\S+) \| (.*)$")
 STATUSES = ("pending", "accepted", "encoded")
@@ -78,6 +79,8 @@ def _write(path: Path, items: list) -> None:
     target.write_text(render(items), encoding="utf-8")
     if target != path:
         path.unlink(missing_ok=True)  # items were read from it, so no line is lost
+    if os.path.normpath(target.parent) == os.path.normpath(wiki_dir("global", None)):
+        commit_global("lessons.md")
 
 
 def _norm(s: str) -> str:

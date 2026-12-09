@@ -35,6 +35,7 @@ A finding that describes rather than instructs (how a part works, why it is this
 its cause) is not a lesson. Write or update an sstack wiki page directly, with no pending step, per
 [the wiki skill](../wiki/SKILL.md): `<repo>/.sstack/wiki/` when it is about this repo,
 `~/.sstack/wiki/` when it holds in any repo. An explicit "remember how X works" is the same.
+Then `<sstack>/bin/sstack-wiki stamp <page>` (repo scope), `index` and `lint`.
 Imperative rules stay lessons.
 
 ## Manual flow

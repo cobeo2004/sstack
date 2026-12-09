@@ -46,6 +46,8 @@ pointers` warns when an agent's global instruction file (`~/.claude/CLAUDE.md`,
 `~/.codex/AGENTS.md`, `~/.cursor/AGENTS.md`, `~/.pi/agent/AGENTS.md`) lacks the line
 `sstack-install` adds or has a contradicting rule above it.
 
+`global wiki` warns when the wiki is not yet a git repo or has uncommitted changes; the next sstack write commits it.
+
 | check | passes when | usual fix on FAIL |
 |---|---|---|
 | `config loads` | every layer's config and every `ades/*.toml` parses | fix the TOML file the message names |

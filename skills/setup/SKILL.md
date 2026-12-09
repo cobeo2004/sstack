@@ -40,7 +40,7 @@ skills or plugins installed beside an sstack skill that do the same job (`~/.cla
 One table, still nothing written: `#`, action, where, current → proposed, why, and default
 (`recommended` or `optional`) — one row per change, from the audit only, no invented stack and no
 install unasked. Typical rows: `product.md`, the sstack wiki seed, the wiki commit choice (`committed`,
-recommended, writes nothing; or `local only`), the `project.toml` keys (`brief`, `docs`, `verify`,
+recommended, writes nothing; or `local only`, without history, revert or the changed-page check), the `project.toml` keys (`brief`, `docs`, `verify`,
 `protected`, `graph`, one `[test.<surface>]` per surface), the ignore entries, the `AGENTS.md` row,
 the repo registration, the code graph, and the machine rows the audit found (instruction files,
 duplicate skills). Offer a crew mode row when the active environment supports it, and a memory row.
@@ -69,8 +69,8 @@ Only the chosen rows. For the crew mode or memory rows, run `<sstack>/bin/sstack
    what the repo already encodes: versions, env var names, dependency lists, scripts, folder trees.
    If a fact lives in a file an agent can read, point at the file. Under about 60 lines.
 2. **The sstack wiki** (per [the wiki skill](../wiki/SKILL.md)): seed `.sstack/wiki/` with a few pages of what
-   the code doesn't show (how parts connect, why, gotchas), then `<sstack>/bin/sstack-wiki index` and `lint`.
-   Local only: add `.sstack/wiki/` to `.git/info/exclude`, or `.gitignore` if the user prefers.
+   the code doesn't show (how parts connect, why, gotchas), then `<sstack>/bin/sstack-wiki stamp --all`, `index` and `lint`.
+   Local only: add `.sstack/wiki/` to `.git/info/exclude` or `.gitignore`. Lint enforces `updated` after the first commit.
 3. **The repo config in the split layout** ([config spec](../../docs/spec/config.md)):
    `.sstack/project.toml` from [templates/project.toml](templates/project.toml) (`brief`, `docs`,
    `verify`, `protected`, `graph`, one `[test.<surface>]` per surface the app has — code, browser,

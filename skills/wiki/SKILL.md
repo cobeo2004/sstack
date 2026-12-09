@@ -52,17 +52,23 @@ session that owns the run writes them.
    covers it rather than adding a near-duplicate.
 2. One topic per page, file name in kebab-case, at most 150 lines. Frontmatter:
    `summary` (one line, at most 120 characters: it is the index line), `paths` (the
-   globs it is about, `, `-separated), `updated` (`git rev-parse --short HEAD` after
-   you checked it against the code).
+   globs it is about, `, `-separated). `updated` is set by `<sstack>/bin/sstack-wiki stamp <page>`
+   after you re-checked the page against the code. Never write it by hand or from `git rev-parse`.
 3. Link at least one related page to it and from it, `[name](name.md)`, so it is
    not an orphan. Cite code as `path:line` in backticks; those aren't links.
 4. Fixing a stale page: re-read the code under its `paths`, correct the text, bump
-   `updated`. If the topic is gone, delete the page and the links to it.
-5. `<sstack>/bin/sstack-wiki index --scope <s>`, then `lint --scope <s>`. Fix every
+   it with `stamp`. If the topic is gone, delete the page and the links to it.
+5. Stamp checked repo pages, then run `<sstack>/bin/sstack-wiki index --scope <s>` and
+   `lint --scope <s>`, even if pages were only deleted. Global pages are not stamped. Fix every
    ERROR; a WARN is fine to leave with a reason.
 
 Never edit `index.md` by hand, and never edit `lessons.md` here: `sstack-lessons`
 owns it.
+
+## Versions
+
+Use `history <page>` to list versions and `revert <page> --to <code-sha>` to restore one. The
+global wiki commits itself after sstack writes.
 
 ## Report
 

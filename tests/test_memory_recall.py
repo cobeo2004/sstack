@@ -25,6 +25,31 @@ class Recall(helpers.TempEnv):
 
 
 class Promote(helpers.TempEnv):
+    def test_unrelated_lint_error_does_not_block(self):
+        import subprocess
+        subprocess.run(['git', '-C', str(self.root), 'commit', '--allow-empty', '-qm', 'init'], check=True)
+        self.write(self.root, '.sstack/wiki/other.md', '---\nsummary: Other\n---\n\nOther\n')
+        entry = M.note(self.root, 'A decision', author='a')
+        M.promote(self.root, entry, 'decision', create=True, summary='Decision', yes=True)
+        self.assertTrue((self.root / '.sstack/wiki/decision.md').exists())
+
+    def test_promote_existing_page_without_frontmatter(self):
+        import subprocess
+        subprocess.run(['git', '-C', str(self.root), 'commit', '--allow-empty', '-qm', 'init'], check=True)
+        self.write(self.root, '.sstack/wiki/plain.md', '# Plain\n\nBody\n')
+        entry = M.note(self.root, 'A decision', author='a')
+        M.promote(self.root, entry, 'plain', yes=True)
+        self.assertTrue(M.wiki.parse_page(self.root / '.sstack/wiki/plain.md').updated)
+
+    def test_promote_global_commits_without_updated(self):
+        import subprocess
+        entry = M.note(self.root, 'A decision', author='a')
+        M.promote(self.root, entry, 'decision', scope='global', create=True, summary='Decision', yes=True)
+        d = self.home / '.sstack/wiki'
+        self.assertNotIn('updated:', (d / 'decision.md').read_text(encoding='utf-8'))
+        r = subprocess.run(['git', '-C', str(d), 'log', '-1', '--format=%s'], capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(r.stdout.strip(), f'sstack: promote {entry} to decision.md')
+
     def test_preview_and_missing_note(self):
         entry = M.note(self.root, 'A decision', author='a')
         with contextlib.redirect_stdout(io.StringIO()):
@@ -41,7 +66,7 @@ class Promote(helpers.TempEnv):
     def test_lint_failure_restores_page_and_note(self):
         from unittest import mock
         entry = M.note(self.root, 'keep me', author='a')
-        with mock.patch.object(M.wiki, 'lint', return_value=(['bad link'], [])):
+        with mock.patch.object(M.wiki, 'lint', return_value=(['decision.md: bad link'], [])):
             with self.assertRaises(M.config.ConfigError):
                 M.promote(self.root, entry, 'decision', create=True, summary='A decision', yes=True)
         self.assertFalse((self.root / '.sstack/wiki/decision.md').exists())

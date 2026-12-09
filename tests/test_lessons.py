@@ -10,6 +10,36 @@ THREE = ("# Lessons\n\n"
          "- [encoded] seen=3 id=L3 | no barrel files | encoded: AGENTS.md\n")
 
 
+class GlobalRepo(TempEnv):
+    def test_global_write_commits(self):
+        import subprocess
+        p = self.home / ".sstack/wiki/lessons.md"
+        L.add(p, "Keep it small", None)
+        r = subprocess.run(["git", "-C", str(p.parent), "log", "-1", "--format=%s"], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(r.stdout.strip(), "sstack: lessons.md")
+
+    def test_legacy_global_move_commits(self):
+        import subprocess
+        old = self.home / '.sstack/lessons.md'
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text('# Lessons\n\n', encoding='utf-8')
+        L.add(old, 'Moved', None)
+        target = self.home / '.sstack/wiki/lessons.md'
+        self.assertFalse(old.exists())
+        self.assertIn('Moved', target.read_text(encoding='utf-8'))
+        r = subprocess.run(['git', '-C', str(target.parent), 'log', '-1', '--format=%s'], capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(r.stdout.strip(), 'sstack: lessons.md')
+
+    def test_repo_write_does_not_commit_global(self):
+        import subprocess
+        global_file = self.home / '.sstack/wiki/lessons.md'
+        L.add(global_file, 'global', None)
+        global_file.write_text(global_file.read_text(encoding='utf-8') + 'manual\n', encoding='utf-8')
+        L.add(self.root / '.sstack/wiki/lessons.md', 'repo', None)
+        r = subprocess.run(['git', '-C', str(global_file.parent), 'status', '--porcelain'], capture_output=True, text=True, encoding='utf-8')
+        self.assertIn('lessons.md', r.stdout)
+
+
 class LessonTests(TempEnv):
     def path(self):
         return self.root / ".sstack/wiki/lessons.md"

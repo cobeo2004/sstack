@@ -404,9 +404,28 @@ def _memory(root):
     return detail
 
 
+def _wiki(_root):
+    import sstack_wiki as wiki
+    d = wiki.wiki_dir('global', None)
+    if not d.is_dir():
+        return 'none yet'
+    if not (d / '.git').exists():
+        raise Warn(f'{d} is not a git repo; the next sstack write creates it')
+    if wiki._git(d, '--version') is None:
+        raise Warn('git not found')
+    if not wiki.own_repo(d):
+        raise Warn(f'{d}/.git is broken or not its own repo; sstack will not commit there: fix or remove it by hand')
+    result = wiki._git(d, 'status', '--porcelain', '--untracked-files=all')
+    if result is None:
+        raise Warn('git not found')
+    if result.returncode or result.stdout:
+        raise Warn(f'{d} has uncommitted changes; the next sstack write commits them')
+    return f'{d} (git, clean)'
+
+
 CHECKS = [("profile", _profile), ("config loads", _loads), ("no legacy files", _legacy), ("roles resolve", _roles), ("tiers", _tiers),
           ("stage variants", _variants), ("workflow", _workflow), ("overnight", _overnight), ("unattended", _unattended), ("crew", _crew),
-          ("memory", _memory),
+          ("memory", _memory), ("global wiki", _wiki),
           ("harness CLIs", _clis), ("active ADE", _ade), ("session harness", _session), ("hooks executable", _hooks),
           ("entry pointers", _pointers),
           ("skills resolve", _skills)]
