@@ -1,7 +1,7 @@
 ---
 summary: How sstack memory finds remember's store, shares its two locks, guards the bridge, and splits backfilled days
 paths: lib/sstack_memory.py, bin/sstack-memory, bin/sstack-hook, defaults/hooks/pi-sstack.ts
-updated: 27a3575
+updated: c5b2254
 ---
 # Memory
 
@@ -30,7 +30,12 @@ The contract is `docs/spec/memory.md`; this page is the why and the traps.
   `--ingest`. Today is never backfilled.
 - Cursor drops `sessionStart` `additional_context` (forum 158452), so notes reach Cursor only through
   the router's start step (`sstack-memory show --harness cursor`). The hook output is tested, not live.
+- The pi/Cursor bridge and `backfill --via headless` dispatch only in repos listed in
+  `~/.sstack/repos.txt`: a headless child runs the repo's own `.sstack` harness config.
 - Memory and the wiki stay separate: notes say what happened, pages say how things work. `promote`
-  copies a note into a page only on `--yes`, then lints and restores both files on a lint error.
+  copies a note into a page only on `--yes`, then lints and restores both files only on a lint error
+  about that page or `index.md`: since `updated` is required, one unstamped page elsewhere would
+  otherwise block every promote. Repo pages get `updated` set to HEAD; global pages get none, and a
+  global promote ends with the global wiki's auto-commit.
   `recall` reads the wiki through `sstack_wiki.load` (see [wiki-internals](wiki-internals.md)) and
   skips `lessons`, which it reads as accepted lessons instead.
