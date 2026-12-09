@@ -1,7 +1,7 @@
 ---
 summary: Why the integrate step runs in the shared checkout, how its lock and the sync migration work, and the traps behind them
 paths: defaults/steps/integrate/**, defaults/roles/integrate.toml, lib/sstack_dispatch.py, lib/sstack_configcli.py, skills/work/steps.md
-updated: 90517e3
+updated: ee1f0b2
 ---
 # The integrate step
 
