@@ -384,6 +384,34 @@ class WikiStamp(WikiCLIFixture, WikiBase):
         self.assertEqual((self.d / 'a.md').read_text(encoding='utf-8'), before)
 
 
+class _SymlinkedWiki:
+    """.sstack/wiki is a symlink to docs/wiki, as in a repo that keeps its wiki with its docs."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "docs/wiki").mkdir(parents=True)
+        (self.root / ".sstack").mkdir(exist_ok=True)
+        os.symlink("../docs/wiki", self.root / ".sstack/wiki")
+
+
+class WikiSymlinked(WikiCLIFixture, _SymlinkedWiki, WikiBase):
+    def test_history_sees_versions(self):
+        self.commit()
+        self.cli("stamp", "a")
+        first = self.commit("first")
+        code, out, _ = self.cli("history", "a")
+        self.assertEqual(code, 0)
+        self.assertTrue(any(line.startswith(first) for line in out.splitlines()), out)
+
+    def test_unbumped_edit_is_an_error(self):
+        sha = self.commit()
+        self.page("a", "old", summary="x", updated=sha)
+        self.commit()
+        self.page("a", "new", summary="x", updated=sha)
+        errors, _ = W.lint(W.wiki_dir("repo", self.root), "repo", self.root)
+        self.assertTrue(any("changed since HEAD" in e for e in errors), errors)
+
+
 class WikiHistory(WikiCLIFixture, WikiBase):
     def test_lists_versions_newest_first(self):
         self.commit()
