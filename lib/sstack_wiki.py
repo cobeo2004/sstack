@@ -110,6 +110,12 @@ def page_arg(d, arg):
     return name, path
 
 
+def git_rel(path: Path, repo: Path) -> str:
+    """The path git tracks a page under. The page's directory is resolved, so a wiki reached through a
+    .sstack/wiki symlink (to docs/wiki, say) names docs/wiki/<page>.md; the page itself is not followed."""
+    return (path.parent.resolve() / path.name).relative_to(repo.resolve()).as_posix()
+
+
 def wiki_dir(scope: str, root: Path | None) -> Path:
     """global: home_dir()/wiki. repo: this checkout's wiki when it holds a page, else the primary's
     when the primary has .sstack/, else this checkout's."""
@@ -325,7 +331,7 @@ def lint(d: Path, scope: str, root: Path | None, strict=False, base=None) -> tup
             elif p.name in stale_set:
                 (errors if strict else warnings).append(f"{f}: stale: files under paths changed since {p.updated}; re-check it and {tip}")
             if repo:
-                rel = p.path.relative_to(repo).as_posix()
+                rel = git_rel(p.path, repo)
                 old = _git(repo, "show", f"{ref}:{rel}")
                 if old and old.returncode == 0:
                     old_updated = frontmatter(old.stdout).get("updated") or None
@@ -401,7 +407,8 @@ def stamp(d, scope, root, args, all_pages, force):
                 if i < len(entries):
                     dirty.append(entries[i])
             i += 1
-        wiki_rel = d.relative_to(root).as_posix() + "/" if d.is_relative_to(root) else None
+        rd = d.resolve()
+        wiki_rel = rd.relative_to(root.resolve()).as_posix() + "/" if rd.is_relative_to(root.resolve()) else None
         for p in selected:
             matches = [f for f in dirty if not (wiki_rel and f.startswith(wiki_rel)) and match_any(f, p.paths)]
             if matches:
@@ -486,7 +493,7 @@ def revert(d, scope, sroot, arg, target, commit):
     if (d / "index.md").is_symlink():  # checked before the page changes, not after
         raise WikiError(f"{d}/index.md is a symlink; refusing to write through it")
     repo = require_page_repo(scope, d)
-    rel = path.relative_to(repo).as_posix()
+    rel = git_rel(path, repo)
     status = _git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", rel)
     if status is None or status.returncode or status.stdout:
         raise WikiError(f"{name}.md has uncommitted changes; commit or discard them first")
@@ -571,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             name, path = page_arg(d, a.page)
             repo = require_page_repo(a.scope, d)
-            found = versions(repo, path.relative_to(repo).as_posix())
+            found = versions(repo, git_rel(path, repo))
             if not found:
                 raise WikiError(f"no committed versions of {name}.md")
             for version in found:
