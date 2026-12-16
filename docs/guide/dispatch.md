@@ -282,12 +282,17 @@ Inside T3 Code the same command exits 4 with two calls; the last `record` writes
 
 ## Skills in the brief
 
-Configure skills per role, kind and path ([configuration](configuration.md)). When any apply, the
-child gets `<run dir>/brief.skills.md`: your brief plus `## Skills to use` with each skill's
-absolute SKILL.md path. A skill that isn't installed adds a "not installed — carry on without it"
-line, a `sstack-dispatch: skill <name> not found` line on stderr, and lands in the index line's
-`skills_missing`. `--dry-run` and exit 3 print `skills:` / `missing skill:` lines; on exit 3, read
-those skills before doing the work yourself. Contract: docs/spec/dispatch.md (Skills).
+Configure skills per role, step, kind and path ([configuration](configuration.md)). `--step <name>`
+adds the `skills` list from `steps/<name>/step.toml` (the template's `implement` step adds `craft`);
+`skills = []` in a nearer layer turns the step's list off, and a dispatch without `--step` gets no
+step skills. `<sstack>/skills` is searched last, so a user or repo skill of the same name shadows
+sstack's. When any apply, the child gets `<run dir>/brief.skills.md`: your brief plus
+`## Skills to use` with each skill's absolute SKILL.md path. A skill that isn't installed adds a
+"not installed — carry on without it" line, a `sstack-dispatch: skill <name> not found` line on
+stderr, and lands in the index line's `skills_missing`. `--dry-run` and exit 3 print `skills:` /
+`missing skill:` lines; on exit 3, read those skills before doing the work yourself. Existing
+profile: run `sstack-config sync`; an edited `steps/implement/step.toml` needs `skills = ["craft"]`
+added by hand. Contract: docs/spec/dispatch.md (Skills).
 
 ## Run dir and index
 

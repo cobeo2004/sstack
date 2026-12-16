@@ -4,3 +4,4 @@ after = "plan"
 role = "implement"
 gate = false
 max_agents = 1
+skills = ["craft"]

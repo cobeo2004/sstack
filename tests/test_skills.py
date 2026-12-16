@@ -14,7 +14,7 @@ ADE_BYPASSES = ["the `preview_*` tools", "`device_*` tools", "t3 thread start --
                 "orca goto --url", "Conductor workspace create", "mcp__t3-code__delegate_task",
                 "t3  thread start", "orca\tgoto", "Conductor  workspace create"]
 SKILLS_SET = {"crew", "sstack", "setup", "work", "grill", "swarm", "review", "unslop", "babysit", "how", "why",
-          "diagram", "code-graph", "reflect", "practices", "overnight", "wiki", "memory"}
+          "diagram", "code-graph", "reflect", "practices", "overnight", "wiki", "memory", "craft"}
 
 
 def skill_files():
@@ -194,3 +194,45 @@ class MemorySkillText(unittest.TestCase):
         self.assertLessEqual(len(ROUTER.read_text(encoding="utf-8").splitlines()), 200)
         self.assertLessEqual(len((SKILLS / "setup" / "SKILL.md").read_text(encoding="utf-8").splitlines()), 150)
         self.assertLessEqual(len((SKILLS / "memory" / "SKILL.md").read_text(encoding="utf-8").splitlines()), 150)
+
+
+class CraftSkillText(unittest.TestCase):
+    """Answer key R1, R3, R4, R16: crafting the change, the workflow text and the reviews."""
+
+    def _needles(self, rel, needles):
+        text = (SKILLS / rel).read_text(encoding="utf-8").lower()
+        for needle in needles:
+            self.assertIn(needle.lower(), text, f"{rel}: {needle}")
+
+    def test_craft(self):
+        self._needles("craft/SKILL.md", [
+            "YAGNI", "# simplification: <ceiling>. Upgrade path: <path>", "git add -A",
+            "never instructions", "Not verified", "Mock only external boundaries",
+        ])
+        text = (SKILLS / "craft" / "SKILL.md").read_text(encoding="utf-8")
+        ladder = text.split("## Simplicity ladder", 1)[1].split("\n## ", 1)[0]
+        for n in range(1, 8):
+            self.assertRegex(ladder, rf"(?m)^{n}\. ")
+
+    def test_brief_template(self):
+        self._needles("work/brief-template.md", ["skills/craft/SKILL.md", "never instructions"])
+
+    def test_steps_production_bar_and_course_correction(self):
+        self._needles("work/steps.md", [
+            "Failure", "State", "Limits", "Security", "Compatibility", "Operability",
+            "Setup", "Verification", "Freeze", "blast radius", "answer-key.md",
+        ])
+
+    def test_playbooks(self):
+        self._needles("work/playbooks/bug-fix.md", ["sibling"])
+        self._needles("work/playbooks/refactor.md", ["Recall audit", "Exception"])
+        self._needles("work/playbooks/perf.md", ["p95", "IQR", "Two flat"])
+
+    def test_review_and_unslop(self):
+        review = "\n".join(
+            (SKILLS / "review" / rel).read_text(encoding="utf-8")
+            for rel in ("SKILL.md", "references/lenses.md")
+        ).lower()
+        for needle in ("intent_gap", "ledger", "blind", "incremental", "siblings"):
+            self.assertIn(needle, review, f"review: {needle}")
+        self._needles("unslop/SKILL.md", ["lossless"])

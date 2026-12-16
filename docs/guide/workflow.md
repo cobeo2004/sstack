@@ -35,7 +35,7 @@ runs exactly this order:
 |---|---|---|---|---|---|---|
 | `recon` | — | role `investigate` | yes | — | 3 | |
 | `plan` | `recon` | role `plan` | yes | — | 2 | |
-| `implement` | `plan` | role `implement` | no | — | 1 | |
+| `implement` | `plan` | role `implement` | no | — | 1 | `skills = ["craft"]` |
 | `integrate` | `implement` | role `integrate` | no | `implement` | 1 | |
 | `gate` | `integrate` | command: `sstack-gate --run "$SSTACK_RUN"` | no | `implement` | 0 | |
 | `review` | `gate` | role `review` | yes | `implement` | 2 | `min_score = 5` |
@@ -66,6 +66,7 @@ The integrate role checks combined work from two or more implement children in t
 | `max_loops` | how many failures of this step before `STOP`; default `[rules] loop_guard` |
 | `max_agents` | `0` inline, `1` no concurrency, `N` a cap (≤ `[rules] max_parallel`) |
 | `min_score` | the review bar, 1–10, for a step that takes a findings file (review) |
+| `skills` | skill names added to the brief of a `sstack-dispatch --step <name>` call; a nearer layer's list replaces the whole list, so `skills = []` turns it off ([dispatch](dispatch.md#skills-in-the-brief)) |
 | `enabled` | `false` drops the step from the chain |
 
 How the layers combine:
@@ -119,10 +120,10 @@ sstack-workflow run dmm --run "$run"
 ```
 
 `show --json` prints `chain`, and `steps.<name>` with `kind`, `role`, `gate`,
-`on_fail`, `max_loops`, `max_agents`, `min_score`, `run`, `brief` and `source` — the
+`on_fail`, `max_loops`, `max_agents`, `min_score`, `skills`, `run`, `brief` and `source` — the
 layer each key came from. That is the whole resolved shape, so check it before you
-assume a value. Without `--json`, `show` prints the same chain with each step's
-values, one step at a time.
+assume a value. Without `--json`, `show` prints the chain with each step's routing and gate
+values plus `source:` layers (use `--json` to inspect `skills` lists).
 
 ## Change or disable a step
 

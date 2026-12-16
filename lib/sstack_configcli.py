@@ -17,7 +17,8 @@ import sstack_config as C
 
 # Older shipped copies sync may replace: path → sha256 of each retired version. Edited copies never match.
 RETIRED = {"steps/gate/step.toml": frozenset({"a4bb2a9b21b1b00ca29d606f4b83065d0f0afa513e520f56ec81786391f1c83d"}),
-           "ades/t3.toml": frozenset({"804e037e904a67657f100144da0804c66f7795aaaa4e237082cb36466e7ae0b0"})}
+           "ades/t3.toml": frozenset({"804e037e904a67657f100144da0804c66f7795aaaa4e237082cb36466e7ae0b0"}),
+           "steps/implement/step.toml": frozenset({"527dac27d1e33b37ee5934d08d5fd128f1fa68a23515693fa9fa13b325dc7d43"})}
 
 KEY = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=")
 NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")

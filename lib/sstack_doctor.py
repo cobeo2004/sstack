@@ -230,7 +230,7 @@ def _skills(root):
     cfg = load(root)
     # ponytail: any harness's dirs count; dispatch warns again when the member's harness lacks it
     dirs = S.path(cfg, root or Path.cwd(), list(cfg.get("harness", {})))
-    names = S.configured(cfg)
+    names = S.configured(cfg, step_folders(root))
     if missing := [n for n in names if not S.find(n, dirs)]:
         raise Warn(", ".join(missing))
     return ", ".join(names) or "none configured"
@@ -258,6 +258,10 @@ def _workflow(root):
         level = spec.get("min_score")
         if level is not None and not (isinstance(level, int) and 1 <= level <= 10):
             problems.append(f"{n}: min_score {level} is outside 1..10")
+        try:
+            W.step_skills(n, spec)
+        except ConfigError as e:
+            problems.append(str(e))
         if n == "pr":
             if spec.get("gate") is False:
                 problems.append("pr: gate = false; the yes before commit/push/PR cannot be disabled")

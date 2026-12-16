@@ -5,6 +5,7 @@ from pathlib import Path
 from helpers import TempEnv, REPO, FIXTURES
 from test_dispatch import NO_T3
 import sstack_config as C
+import sstack_workflow as W
 
 WF = REPO / "bin" / "sstack-workflow"
 DEFAULT_CHAIN = ["recon", "plan", "implement", "integrate", "gate", "review", "pr"]
@@ -137,6 +138,15 @@ class ResolveTests(WorkflowBase):
         want = json.loads((FIXTURES / "config" / "defaults-only" / "expected.json").read_text())
         self.step(self.repo(), "review", "min_score = 7\n")
         self.assertEqual(C.load(self.root), want)
+
+    def test_step_skills_default_repo_override_and_malformed(self):
+        self.assertEqual(self.show()["steps"]["implement"]["skills"], ["craft"])
+        self.step(self.repo(), "implement", "skills = []\n")
+        r = self.show()["steps"]["implement"]
+        self.assertEqual((r["skills"], r["source"]["skills"]), ([], "repo"))
+        self.step(self.repo(), "implement", 'skills = "craft"\n')
+        with self.assertRaises(C.ConfigError):
+            W.resolved(self.root)
 
 
 class DoneTests(WorkflowBase):

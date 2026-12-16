@@ -34,6 +34,16 @@ typecheck) and **revert any edit whose check fails**. Report in 1–3 sentences.
 
 Rewrite PR text, commit messages, docs and replies. Keep the meaning and tone.
 
+**Three passes, lossless:**
+
+1. **Mark** what must survive: numbers with their units, caveats ("not tested",
+   "only", "except"), links, paths, commands, error text word for word.
+2. **Cut** filler around them, using the rules below.
+3. **Verify** each marked item is still there with the same meaning; restore any
+   that dropped.
+
+A caveat is not a hedge: never cut one to sound confident.
+
 - Plain words: use (not utilize/leverage), help (not facilitate), many (not
   numerous), is/has (not serves as/boasts/features). Cut: additionally, crucial,
   delve, enhance, pivotal, showcase, robust, seamless, landscape, tapestry,

@@ -157,8 +157,11 @@ sorted, go to `readonly_warning` and a `WARNING: read-only role changed the work
 
 Owner: `lib/sstack_skills.py`. Keys: docs/spec/config.md (skill keys).
 
-Union, in order, deduped: the role's `skills`, `[skills.kinds]` for the kind (`--hint` when it
-names a kind, else detected from `--files`), then every `[practices]` glob matching a `--files` path.
+Union, in order, deduped: the role's `skills`, the step's `skills` when `--step` is given,
+`[skills.kinds]` for the kind (`--hint` when it names a kind, else detected from `--files`), then
+every `[practices]` glob matching a `--files` path. A dispatch without `--step` gets no step
+skills. `<sstack>/skills` is searched last, so a user or repo skill of the same name shadows
+sstack's.
 Each name resolves to the first `<dir>/<name>/SKILL.md` across: each member harness's `skill_dirs`
 (member order; no members → every configured harness), repo `.agents/skills`, `.claude/skills`,
 `.pi/skills`, then `<sstack>/skills`. Doc paths / URLs pass through (relative → under the repo root).

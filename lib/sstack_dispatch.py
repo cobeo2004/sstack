@@ -841,7 +841,8 @@ def main(argv: list[str] | None = None) -> int:
         # ponytail: one brief per run, so a panel's members share the union of their harnesses' dirs
         kind = a.hint if a.hint in {**R.kind_tiers(cfg), **cfg.get("skills", {}).get("kinds", {})} else R.classify(files)
         harnesses = [m["harness"] for m in members] if members else list(cfg.get("harness", {}))
-        found, missing = S.resolve(cfg, root, a.role, kind, files, list(dict.fromkeys(harnesses)))
+        found, missing = S.resolve(cfg, root, a.role, kind, files, list(dict.fromkeys(harnesses)),
+                                   step_skills=step["skills"] if step else None)
         if not members:
             print("\n".join(["local", *S.lines(found, missing)]))
             return 3

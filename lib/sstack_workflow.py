@@ -34,6 +34,14 @@ def enabled(specs: dict) -> set[str]:
     return {n for n, s in specs.items() if s["spec"].get("enabled", True) is not False}
 
 
+def step_skills(name: str, spec: dict) -> list[str]:
+    """The step's `skills`: skill names added to a dispatch's brief with --step <name>."""
+    v = spec.get("skills", [])
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise C.ConfigError(f"steps/{name}: skills must be a list of skill names")
+    return list(v)
+
+
 def _kids(specs: dict) -> dict[str, list[str]]:
     """{after: [step]}, each `after` resolved past disabled steps; a target's inserted steps come
     first, by name, then its declared successor."""
@@ -69,8 +77,8 @@ def order(specs: dict) -> list[str]:
 
 def resolved(root: Path | None) -> dict:
     """{"chain": [name], "steps": {name: {role, gate, on_fail, max_loops, max_agents, min_score,
-    kind, brief, run, source}}} — the workflow this repo's layers describe, with `rules.loop_guard`
-    as the default max_loops."""
+    skills, kind, brief, run, source}}} — the workflow this repo's layers describe, with
+    `rules.loop_guard` as the default max_loops."""
     specs = C.steps(root)
     loop_guard = int(C.load(root).get("rules", {}).get("loop_guard", 2))
     steps = {}
@@ -83,6 +91,7 @@ def resolved(root: Path | None) -> dict:
             "max_loops": int(loop_guard if spec.get("max_loops") is None else spec["max_loops"]),
             "max_agents": int(spec.get("max_agents", 1)),
             "min_score": spec.get("min_score"),
+            "skills": step_skills(name, spec),
             "kind": kind(s),
             "brief": str(s["brief"]) if s["brief"] else None,
             "run": str(s["run"]) if s["run"] else None,

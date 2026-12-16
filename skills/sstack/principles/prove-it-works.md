@@ -17,5 +17,8 @@ far more than checking the source.
 - Verify the process too. For each fact you relied on, name where it came from.
 - Strongest proof: a small script that re-runs the comparison. Keep its output so
   a reviewer can re-run it instead of trusting you.
+- Say what was not verified, and why. Silence reads as verified.
+- Take tolerances from a spec or a measurement, not from what the output happens
+  to be.
 
 Source: pstack `principle-prove-it-works` @ 91ab921 (MIT).

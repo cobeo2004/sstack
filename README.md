@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Skills](https://img.shields.io/badge/skills-18-orange)
+![Skills](https://img.shields.io/badge/skills-19-orange)
 
 [Overview](#overview) • [Docs](#docs) • [Getting started](#getting-started) • [Agent prompts](#agent-prompts) • [Usage](#usage) • [Configuration](#configuration) • [Skills](#skills)
 
@@ -14,7 +14,7 @@
 
 ## Overview
 
-sstack is a set of 18 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
+sstack is a set of 19 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
 
 Any step can be delegated to another harness and model. For example, implement runs on pi + DeepSeek while review runs on a codex + claude panel. Small TOML files, one per role, harness, tier and ADE, control the routing.
 
@@ -260,6 +260,7 @@ proves each kind of check.
 | `sstack` | The entry point: routing, gates, verification, delegation rules |
 | `setup` | Making a repo agent-ready (`product.md`, config, verify commands, graph) |
 | `work` | Features, bug fixes, refactors, perf, multi-phase work through the repo's gated steps |
+| `craft` | Writing the code itself: the simplest change that works, honest tests, safe edits in a shared tree, and a plain account of what was not verified |
 | `grill` | Brainstorming a fuzzy idea or stress-testing a plan, ending in `decisions.md` that `work` runs from |
 | `review` | Adversarial review of a diff or PR by a different model family |
 | `babysit` | Getting a PR to merge-ready: CI, conflicts, review comments |

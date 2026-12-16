@@ -70,6 +70,7 @@ Skill keys (R19–R21; read by `lib/sstack_skills.py`, never validated by the lo
 |---|---|---|
 | `roles/<role>.toml` | `checkout = "shared"` | write roles only; omit ADE or harness write_args so the child edits the shared checkout |
 | `roles/<role>.toml` | `skills = []` | skill names every child of the role uses; none by default |
+| `steps/<name>/step.toml` | `skills = []` | skill names added to the brief of a dispatch made with `--step <name>`; a nearer layer replaces the list (docs/spec/workflow.md) |
 | `config.toml` | `[skills.kinds] <kind> = []` | skill names for a work kind (built-in or `[routing.kinds]`) |
 | `project.toml` | `[practices] "<glob>" = []` | for `--files` matching the glob: skill names, or doc paths / URLs (any entry with a `/` or ending `.md`) passed through as "read" links |
 | `harnesses/<h>.toml` | `[session]` | how this harness starts children when it runs the session and no ADE is detected: `detect` env markers, `[session.agent]`, `[session.shell]` (docs/spec/dispatch.md § Session harness); read by dispatch, not validated by the loader (doctor does) |
@@ -333,7 +334,7 @@ A code file no layer has prints `# template: <sstack>/defaults/…`. The bare li
 
 ## The profile template and `sstack-config sync`
 
-Sync replaces a home file whose SHA-256 bytes match a retired version of that same template path, printing `replace <rel>` (or `would replace <rel>` in dry-run). Other existing files are untouched; drift reports such files as `stale <rel>`.
+Sync replaces a home file whose SHA-256 bytes match a retired version of that same template path, printing `replace <rel>` (or `would replace <rel>` in dry-run). Other existing files are untouched; drift reports such files as `stale <rel>`. The template's older `steps/implement/step.toml` is a retired version.
 
 `<sstack>/defaults/` is the profile template, not a layer. `sstack-install` runs `sync`; users and
 agents then edit `~/.sstack` directly. At runtime the template is read only for code files

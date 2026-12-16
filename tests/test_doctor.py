@@ -445,6 +445,24 @@ class WorkflowDoctorTests(DoctorBase):
         code, _ = self.check("WARN")
         self.assertEqual(code, 0)
 
+    def test_malformed_skills_fails(self):
+        self.step("implement", 'skills = "x"\n')
+        self.assertEqual(self.check("FAIL")[0], 1)
+
+    def test_skill_named_in_step_is_checked(self):
+        self.step("implement", 'skills = ["ghost-step"]\n')
+        self.glob_cfg(roles())
+        code, out, _ = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertIn("WARN skills resolve: ghost-step", out)
+
+    def test_skill_named_in_disabled_step_is_not_checked(self):
+        self.step("plan", 'enabled = false\nskills = ["ghost-disabled"]\n')
+        self.glob_cfg(roles())
+        code, out, _ = self.doctor()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("WARN skills resolve: ghost-disabled", out)
+
 
 GHOST = '[harness.ghost]\nheadless = ["no-such-cli-xyz"]\n'
 

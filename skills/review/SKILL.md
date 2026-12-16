@@ -22,11 +22,23 @@ plus uncommitted changes. `review <PR#>` → that PR at its current head.
   Steps 3–4 then check each finding against the code instead of a run.
 - State the **intent** in one or two sentences, from the user's words, the
   commits, and the PR description. If intent is unclear, ask before reviewing.
+- Over 5 changed files → start a **file ledger** in the report: one row per file,
+  `reviewed`, `skimmed: <why>` or `not reviewed: <why>`. An unlisted file is a gap.
 
 ## 2. Fan out
 
-Write one brief (from `<sstack>/skills/work/brief-template.md`) with the scope, the intent, the
-lenses in [references/lenses.md](references/lenses.md), and this instruction:
+**Blind pass first.** Write the intent to a separate file, `<run>/review/intent.md` — never inside
+the review brief — omit `## Goal` from the review brief, and leave out commit messages and the
+author's rationale. Tell the reviewer to inspect the diff and write what it does from the code alone
+FIRST, then open `<run>/review/intent.md` and compare; a mismatch is a finding.
+
+**Rounds 2–3 are incremental**: for a PR with pushed commits, the scope is the diff since the last
+reviewed SHA; for an uncommitted `work` run, save the reviewed diff (and untracked file list/contents)
+to `<run>/review/round-<n>.patch` after each round, so rounds 2–3 review only what changed since that
+snapshot plus the open findings. Don't re-review settled code; re-run each open finding's command.
+
+Write one brief (from `<sstack>/skills/work/brief-template.md`) with the scope, the separate intent
+file path, the lenses in [references/lenses.md](references/lenses.md), and this instruction:
 
 > Break this change. Only added or modified lines are in scope; don't report
 > problems in untouched code. Each finding needs a way to prove it against the
@@ -62,6 +74,11 @@ findings are weighed like any reviewer's, and a missing variant report is a gap.
   drop or reclassify one the current code already handles. Never move an obsolete
   finding onto unrelated lines.
 - Merge findings that share a root cause.
+- **Cluster by defect class**: after one verified finding, grep for siblings with the same fault
+  and report one finding with every location.
+- **Don't over-flag.** Failing loudly on input the contract forbids is correct, unless you can name
+  a real caller that sends it. Intent that is ambiguous is an `intent_gap`: a question for the user,
+  never a silent patch and never an `Important`.
 - Record a `verified` flag per finding: `true` only for one you reproduced in this
   pass, `false` for one that did not reproduce or that you could not run. Keep each
   reviewer's own score beside its findings; the caller writes `findings.json` for the
@@ -98,6 +115,9 @@ say they came from that reviewer.
   its `verified` flag. At most 5 nits; only a verified `Important` blocks the
   caller's gate. "No verified findings" when none survive.
 - **Dropped** — per reviewer, how many findings were dropped and why.
+- **Intent gaps** — each `intent_gap` as one question with its `file:line`. They go to the user, not
+  into `findings.json`.
+- **File ledger** — when more than 5 files changed.
 - **Gaps** — panel members and variants that failed or timed out (from the dispatch index).
 
 ---

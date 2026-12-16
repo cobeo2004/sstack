@@ -555,10 +555,32 @@ class SyncRetired(TempEnv):
         p.write_bytes((C.TEMPLATE / 'steps/gate/step.toml').read_bytes().replace(b'after = "integrate"', b'after = "implement"'))
         return p
 
+    def old_implement(self):
+        p = self.home / '.sstack/steps/implement/step.toml'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes((C.TEMPLATE / 'steps/implement/step.toml').read_bytes().replace(b'skills = ["craft"]\n', b''))
+        return p
+
     def test_retired_replaced(self):
         p = self.old_gate()
         self.assertIn('replace steps/gate/step.toml', self.run_cli('sync'))
         self.assertEqual(p.read_bytes(), (C.TEMPLATE / 'steps/gate/step.toml').read_bytes())
+
+    def test_retired_implement_step_replaced(self):
+        p = self.old_implement()
+        self.assertIn('replace steps/implement/step.toml', self.run_cli('sync'))
+        self.assertEqual(p.read_bytes(), (C.TEMPLATE / 'steps/implement/step.toml').read_bytes())
+
+    def test_retired_implement_step_edited_untouched(self):
+        p = self.old_implement()
+        old = p.read_bytes()
+        p.write_bytes(old + b'# edited\n')
+        self.run_cli('sync')
+        self.assertEqual(p.read_bytes(), old + b'# edited\n')
+
+    def test_drift_names_stale_implement_step(self):
+        self.old_implement()
+        self.assertIn('stale steps/implement/step.toml', M.drift(self.home / '.sstack'))
 
     def test_edited_and_dry_run_untouched(self):
         p = self.old_gate()
