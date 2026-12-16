@@ -16,7 +16,8 @@ You own the design. Plan, review, verify. Implementation may be routed.
    with a specific scope: file paths, the data shape, success criteria (step `implement`).
    The brief points the implementer at `craft`.
 6. Verify on the real surface (run the app, call the API). "Inconclusive" or the
-   wrong surface is not a pass.
+   wrong surface is not a pass. For handlers, jobs, queues, outbox or downstream
+   calls, walk the [backend-ops](../references/backend-ops.md) checklist.
 7. `review` the diff; resolve findings (the gate after the `review` step).
 8. `pr`: `unslop`, user's yes, PR, `babysit`.
 

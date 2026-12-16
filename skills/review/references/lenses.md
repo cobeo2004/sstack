@@ -14,7 +14,8 @@ Give every reviewer all of these. Each finding still needs a run that proves it.
    new required setup steps, broken local build or test commands.
 4. **Feature leaks** — gated or internal-only behaviour reachable without the gate.
 5. **Security** — injection, auth/permission checks, secrets in code or logs,
-   unsafe deserialization, path traversal, SSRF.
+   unsafe deserialization, path traversal, SSRF. Walk the
+   [security-taint](security-taint.md) checklist.
 6. **Tests** — does each new test fail if the behaviour breaks and survive an
    internal refactor (principle test-behavior-not-implementation)? Were protected
    tests edited?

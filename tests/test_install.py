@@ -2,6 +2,7 @@ import os, shutil, subprocess, sys, tomllib, unittest
 from pathlib import Path
 
 from helpers import TempEnv, REPO, can_symlink, link_or_copy, NO_SYMLINK
+from test_skills import SKILLS_SET
 
 MARK = "For engineering tasks, start with the sstack skill. <!-- sstack -->"
 
@@ -93,6 +94,43 @@ _winapi.CreateJunction = fail_junction
         self.assertEqual((self.home / ".sstack/config.toml").read_text(), (REPO / "defaults/config.toml").read_text())
         self.assertTrue((self.home / ".sstack/roles/review.toml").is_file())
         self.assertFalse((self.home / ".sstack/steps/gate/run.sh").exists())  # code stays in the template
+
+    def _install_real_skills(self):
+        shutil.rmtree(self.src / "skills")
+        shutil.copytree(REPO / "skills", self.src / "skills")
+        shutil.rmtree(self.home / ".claude/skills/work")
+        self.install()
+
+    def test_installed_skill_names_equal_skill_set(self):
+        self._install_real_skills()
+        d = self.home / ".claude/skills"
+        self.assertEqual({p.name for p in d.iterdir()}, SKILLS_SET)
+        for name in sorted(SKILLS_SET):
+            skill = d / name / "SKILL.md"
+            self.assertTrue(skill.is_file(), skill)
+            self.assertTrue(skill.read_text(encoding="utf-8").strip(), skill)
+
+    def test_removed_skills_return_without_backups(self):
+        self._install_real_skills()
+        d = self.home / ".claude/skills"
+        removed = ("craft", "debug", "security-review", "migrate")
+        for name in removed:
+            p = d / name
+            if p.is_symlink():
+                p.unlink()
+            elif p.is_dir():
+                try:
+                    p.rmdir()
+                except OSError:
+                    shutil.rmtree(p)
+            else:
+                p.unlink()
+        self.assertFalse(any((d / name).exists() for name in removed))
+        self.install()
+        self.assertEqual({p.name for p in d.iterdir()}, SKILLS_SET)
+        for name in removed:
+            self.assertTrue((d / name / "SKILL.md").is_file(), name)
+        self.assertEqual([p.name for p in d.iterdir() if ".bak" in p.name], [])
 
     def test_profile_is_never_overwritten_and_dry_run_writes_nothing(self):
         out = self.install("--dry-run")

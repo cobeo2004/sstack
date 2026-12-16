@@ -7,6 +7,7 @@ measuring.
    and whether each run is **cold or warm**. Repeat and alternate comparable runs;
    measure the noise floor. A difference within noise is **inconclusive**, not a win.
    Report median, p95 and IQR with the run count, never one run or a bare mean.
+   Walk the [perf-rigor](../references/perf-rigor.md) checklist.
 2. State, before expensive runs, which result would change the decision.
 3. `how` to ground hypotheses. Try the cheapest first and stop when one meets the
    target: don't do it; don't do it again; do it less; do it later; do it when

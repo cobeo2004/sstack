@@ -68,6 +68,11 @@ into the todo list verbatim; a skipped one stays, marked `skip: <reason>`. A
 playbook shapes the work inside the steps: which surfaces to check, what the answer
 key must pin, when to stop early.
 
+Load a checklist only when the change touches it: [backend-ops](references/backend-ops.md)
+(handlers, jobs, queues, outbox, downstream calls), [migrations](references/migrations.md)
+(schema, stored data, backfills), [perf-rigor](references/perf-rigor.md) (a claimed speed-up
+or benchmark).
+
 ## Always
 
 - Every check is written and run per [testing.md](testing.md); every step and check
