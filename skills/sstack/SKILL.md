@@ -44,12 +44,14 @@ this file's resolved path (skills are symlinked; resolve the link, e.g.
 | "Prototype", "sketch it to decide" | `grill`; its prototype settles the question |
 | New or changed behaviour | `work` → playbook `feature` |
 | A defect to reproduce and fix ("bug", "broken", "regression") | `work` → `bug-fix` |
-| "Just find the cause", "diagnose only" | `work` → `bug-fix`, diagnose-only exit |
+| "Just find the cause", "debug this", a flaky test | `debug` (the fix then goes to `work` → `bug-fix`) |
 | Behaviour-preserving restructure (rename, extract, dedupe, move) | `work` → `refactor` |
 | How to write it: "keep it simple", "over-engineered?", a better test | `craft` |
 | Measured slowness | `work` → `perf` |
-| Spans several PRs, a migration | `work` → `multi-phase` |
+| Spans several PRs | `work` → `multi-phase` |
+| Replace something everywhere, a schema or stored-data migration | `migrate`, inside `work` → `multi-phase` when it spans PRs |
 | Review a diff or PR, "are we sure?" | `review` |
+| "Security review", "is this vulnerable", audit auth or secrets | [`security-review`](../security-review/SKILL.md) |
 | PR status, CI red, review comments to handle | `babysit` |
 | Run the runs I list while I sleep, "do these overnight" | `overnight` |
 | How does X work | `how` |

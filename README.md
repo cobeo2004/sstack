@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue?logo=python&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
-![Skills](https://img.shields.io/badge/skills-19-orange)
+![Skills](https://img.shields.io/badge/skills-22-orange)
 
 [Overview](#overview) • [Docs](#docs) • [Getting started](#getting-started) • [Agent prompts](#agent-prompts) • [Usage](#usage) • [Configuration](#configuration) • [Skills](#skills)
 
@@ -14,7 +14,7 @@
 
 ## Overview
 
-sstack is a set of 19 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
+sstack is a set of 22 portable `SKILL.md` skills plus a small stdlib-Python toolkit. It takes an engineering task from "set up this repo" through recon, plan, implement, test, and PR, with a stop for your approval at each gate.
 
 Any step can be delegated to another harness and model. For example, implement runs on pi + DeepSeek while review runs on a codex + claude panel. Small TOML files, one per role, harness, tier and ADE, control the routing.
 
@@ -263,6 +263,9 @@ proves each kind of check.
 | `craft` | Writing the code itself: the simplest change that works, honest tests, safe edits in a shared tree, and a plain account of what was not verified |
 | `grill` | Brainstorming a fuzzy idea or stress-testing a plan, ending in `decisions.md` that `work` runs from |
 | `review` | Adversarial review of a diff or PR by a different model family |
+| `debug` | Finding the root cause of a bug, crash or flaky test with a repro command, raw evidence and a hypothesis ledger; stops after three failed fixes |
+| `security-review` | Read-only security audit tracing untrusted input from source to sink, checking authorization and secret handling |
+| `migrate` | Replacing an API, library or pattern everywhere, or a schema or stored-data migration with expand, backfill, verify, cutover and contract |
 | `babysit` | Getting a PR to merge-ready: CI, conflicts, review comments |
 | `overnight` | Running the runs you list at bedtime: gates answered for that session, PRs merged only where policy allows, a report in the morning |
 | `swarm` | Sending one question to many independent scouts, then combining their reports |
@@ -288,6 +291,7 @@ flowchart TD
     SS -->|answer only| ASK[how / why / diagram / swarm / code-graph]
     SS -->|review a diff or PR| REV
     SS -->|open PR needs care| BABY
+    SS -->|root cause / security audit / sweep| SPEC[debug / security-review / migrate]
     SS -->|run my listed work while I sleep| OVN[overnight]
 
     GRILL -->|decisions.md| R0

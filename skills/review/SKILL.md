@@ -10,6 +10,7 @@ description: Adversarial review of a working diff or a PR ("review", "review 142
 `review` → the working diff: the branch from its merge base with the base branch,
 plus uncommitted changes. `review <PR#>` → that PR at its current head.
 `review <plan file>` → critique a plan. Reports only; fixing is the caller's job.
+For a security-only audit, use [security-review](../security-review/SKILL.md).
 
 ## 1. Frame
 

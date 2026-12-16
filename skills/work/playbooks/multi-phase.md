@@ -2,6 +2,8 @@
 
 Work that spans several PRs (a migration, a large feature). The plan is
 the deliverable of the first pass; don't implement until it's approved.
+For a codebase-wide sweep or stored-data change, use [migrate](../../migrate/SKILL.md)
+and the [migrations](../references/migrations.md) checklist.
 
 1. One or two files with an obvious approach → skip this playbook, use `feature`.
 2. Settle open questions by prototype, not by asking, unless it's a product or

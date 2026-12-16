@@ -286,7 +286,9 @@ Configure skills per role, step, kind and path ([configuration](configuration.md
 adds the `skills` list from `steps/<name>/step.toml` (the template's `implement` step adds `craft`);
 `skills = []` in a nearer layer turns the step's list off, and a dispatch without `--step` gets no
 step skills. `<sstack>/skills` is searched last, so a user or repo skill of the same name shadows
-sstack's. When any apply, the child gets `<run dir>/brief.skills.md`: your brief plus
+sstack's: a repo `.agents/skills/security-review/SKILL.md`, for example, wins over sstack's
+`security-review`. A symlink install links only the skills present when it ran, so
+after pulling a new skill re-run `sstack-install` to link it. When any apply, the child gets `<run dir>/brief.skills.md`: your brief plus
 `## Skills to use` with each skill's absolute SKILL.md path. A skill that isn't installed adds a
 "not installed — carry on without it" line, a `sstack-dispatch: skill <name> not found` line on
 stderr, and lands in the index line's `skills_missing`. `--dry-run` and exit 3 print `skills:` /

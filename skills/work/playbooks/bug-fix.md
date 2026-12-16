@@ -9,7 +9,7 @@ revert what it motivated.
    won't reproduce, synthesize the trigger or add instrumentation until it fires.
    List every route to the same symptom (UI, API, CLI, job, other callers) and
    reproduce each one you can; the fix must hold on all of them.
-2. Binary-search the cause: list hypotheses (seed them with `how`, and `why` for
+2. Binary-search the cause (for a stubborn or flaky cause, run [debug](../../debug/SKILL.md)): list hypotheses (seed them with `how`, and `why` for
    regression history), then take the split that rules out the most, get runtime
    evidence, eliminate. Instrument instead of guessing (principle fix-root-causes).
 3. Confirm the surviving mechanism with runtime evidence.

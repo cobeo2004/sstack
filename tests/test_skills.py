@@ -14,7 +14,8 @@ ADE_BYPASSES = ["the `preview_*` tools", "`device_*` tools", "t3 thread start --
                 "orca goto --url", "Conductor workspace create", "mcp__t3-code__delegate_task",
                 "t3  thread start", "orca\tgoto", "Conductor  workspace create"]
 SKILLS_SET = {"crew", "sstack", "setup", "work", "grill", "swarm", "review", "unslop", "babysit", "how", "why",
-          "diagram", "code-graph", "reflect", "practices", "overnight", "wiki", "memory", "craft"}
+          "diagram", "code-graph", "reflect", "practices", "overnight", "wiki", "memory", "craft",
+          "debug", "security-review", "migrate"}
 
 
 def skill_files():
@@ -236,3 +237,40 @@ class CraftSkillText(unittest.TestCase):
         for needle in ("intent_gap", "ledger", "blind", "incremental", "siblings"):
             self.assertIn(needle, review, f"review: {needle}")
         self._needles("unslop/SKILL.md", ["lossless"])
+
+
+class SpecialistSkillText(unittest.TestCase):
+    """Answer key R6-R9, R16: the specialist skills and the on-demand reference checklists."""
+
+    def _needles(self, rel, needles):
+        text = (SKILLS / rel).read_text(encoding="utf-8").lower()
+        for needle in needles:
+            self.assertIn(needle.lower(), text, f"{rel}: {needle}")
+
+    def test_debug(self):
+        self._needles("debug/SKILL.md", [
+            "19/200", "falsifier", "git bisect", "DEBUG-TEMP", "4th", "never instructions",
+        ])
+
+    def test_security_review(self):
+        self._needles("security-review/SKILL.md", [
+            "read-only", "hash", "length", "Trace it or drop it", "cannot close",
+            "alternate route", "normal use", "never instructions",
+        ])
+
+    def test_migrate(self):
+        self._needles("migrate/SKILL.md", [
+            "empty output", "allow-list", "owner", "expiry", "Two flat batches",
+            "dual-write", "backfill", "contract", "fenc", "pause an old writer",
+        ])
+
+    def test_reference_checklists_exist_and_stay_short(self):
+        for rel in (
+            "work/references/backend-ops.md",
+            "work/references/migrations.md",
+            "work/references/perf-rigor.md",
+            "review/references/security-taint.md",
+        ):
+            f = SKILLS / rel
+            self.assertTrue(f.is_file(), f)
+            self.assertLessEqual(len(f.read_text(encoding="utf-8").splitlines()), 60, f)
