@@ -82,14 +82,20 @@ the user reads the report: don't plan until they respond. A repo that set
 
 ## plan
 
-1. Write `plan.md`: ordered, bite-sized steps. Each names the `R#` it serves
+1. No `decisions.md` in the run → answer the **Production Bar** in `plan.md` first,
+   one line each: **Failure**, **State**, **Limits**, **Security**, **Compatibility**,
+   **Operability**, **Setup**, **Verification**
+   ([what each covers](../grill/SKILL.md#production-bar)). Skip one only as `n/a: <reason>`.
+   Each real answer becomes a numbered requirement with a check. With a `decisions.md`,
+   `grill` already did this.
+2. Write `plan.md`: ordered, bite-sized steps. Each names the `R#` it serves
    ([traceability.md](traceability.md)), exact files, the change, the check that
    proves that step, and its **kind** (`frontend`, `backend`, `mobile`, `security`,
    `complex`, `mechanical`, `docs`, or a config hint; see
    [sstack § Delegation](../sstack/SKILL.md#delegation)). The kind picks the model,
    so the user approves the routing at this gate. One step = one verifiable unit. A
    step that spans frontend and backend is either tagged `complex` or split in two.
-2. Write the **answer key** (`answer-key.md`) before any implementation, so
+3. Write the **answer key** (`answer-key.md`) before any implementation, so
    correctness is defined by something the implementer can't change:
    - the success checks, each tagged `code:`, `browser:` or `mobile:` and written
      per [testing.md](testing.md): a command that exits 0 only when the outcome is
@@ -101,7 +107,7 @@ the user reads the report: don't plan until they respond. A repo that set
      forbidden); note the base commit in `progress.md`.
 
    The implementer's brief names the outcome, not the key.
-3. When the step's `role` is routed, the `plan` role drafts the plan: dispatch it with
+4. When the step's `role` is routed, the `plan` role drafts the plan: dispatch it with
    `--step plan`, and `done plan` refuses without that dispatch. Merge any variant
    reports, and check the draft against the answer key; the gate stays here.
 
@@ -139,6 +145,19 @@ implemented before it.
 
 Then `sstack-workflow done implement --run <run>`. It refuses without a recorded
 dispatch (an exit 3 `local` implement counts, through its write lock).
+
+### When an assumption fails mid-build
+
+1. **Freeze**: stop editing and dispatch nothing new.
+2. **Capture before reverting**: save the failing output, `git status --porcelain`,
+   `git diff` and any new untracked files to `<run>/course-correction-<n>.md`.
+3. **Measure the blast radius**: which `R#`, plan steps, landed files and
+   answer-key checks relied on it.
+4. **Decide**: plan still holds → fix forward and note it; plan changes → amend
+   `plan.md` and go back to the plan gate.
+5. Never silently weaken, delete or reword an `answer-key.md` check to fit the
+   code; a check that is itself wrong changes only with the user's yes. Undo only
+   your own edits, after step 2.
 
 ## integrate
 

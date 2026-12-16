@@ -35,7 +35,7 @@ Every layer dir may hold any of these. A file's top level is the table itself:
 | `tiers/<tier>.toml` | `harness`, `model`, `effort` | replaced whole |
 | `ades/<name>.toml` | one ADE adapter ([ades.md](ades.md)); `enabled = false` disables the adapter | replaced whole |
 | `ades/<name>.hook`, `ades/<name>.md` | optional hook and agent note | nearest layer per file |
-| `steps/<name>/step.toml` | one workflow step: `after`, `role`, `gate`, `on_fail`, `max_loops`, `max_agents`, `min_score`, `enabled` ([workflow.md](workflow.md)) | key by key |
+| `steps/<name>/step.toml` | one workflow step: `after`, `role`, `gate`, `on_fail`, `max_loops`, `max_agents`, `min_score`, `skills`, `enabled` ([workflow.md](workflow.md)) | key by key |
 | `steps/<name>/brief.md`, `steps/<name>/run.sh` | a step's brief (role step) or command (command step) | nearest layer per file |
 
 `config.toml` keys and their template values (`defaults/config.toml`):
@@ -109,10 +109,15 @@ verify = ["pnpm lint", "pnpm test"]  # string or list; base branch copy wins
 protected = ["lib/core/*"]           # .sstack/project.toml is always protected
 ```
 
-Skills a dispatched child must use: `skills = [...]` in `roles/<role>.toml`, `[skills.kinds]
-<kind> = [...]` in `config.toml`, and `[practices] "<glob>" = [...]` in `project.toml` (skill names,
-or doc paths / URLs). A harness file's `skill_dirs` overrides where that harness's skills are found.
-Missing skills warn, never fail; `sstack-doctor` lists them. Details: [dispatch](dispatch.md#skills-in-the-brief).
+Skills a dispatched child must use: `skills = [...]` in `roles/<role>.toml`,
+`steps/<name>/step.toml` for a `sstack-dispatch --step <name>` call (a nearer layer replaces the
+list, so `skills = []` turns it off), `[skills.kinds] <kind> = [...]` in `config.toml`, and
+`[practices] "<glob>" = [...]` in `project.toml` (skill names, or doc paths / URLs). A harness
+file's `skill_dirs` overrides where that harness's skills are found; `<sstack>/skills` is searched
+last, so a user or repo skill of the same name shadows sstack's. Existing profile: run
+`sstack-config sync`; an edited `steps/implement/step.toml` needs `skills = ["craft"]` added by
+hand. Missing skills warn, never fail; `sstack-doctor` lists them. Details:
+[dispatch](dispatch.md#skills-in-the-brief).
 
 ## Layers
 

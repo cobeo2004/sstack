@@ -114,6 +114,58 @@ class DispatchSkillTests(SkillBase):
         self.assertIn("missing skill: ghost", lines)
 
 
+class StepSkillTests(SkillBase):
+    def go(self, *extra):
+        return self.run_main("implement", "--brief", self.brief("hello brief"), "--report", str(self.report()),
+                             "--files", "web/a.py", *extra)
+
+    def test_union_order_role_step_kind_practices_deduped(self):
+        cfg = C.load(self.root)
+        cfg["harness"]["claude"] = {}
+        found, missing = S.resolve(cfg, self.root, "implement", "backend", ["web/a.py"], ["claude"],
+                                   step_skills=["craft", "tdd"])
+        self.assertEqual([n for n, _ in found], ["tdd", "craft", "py-style", "react-way", "docs/web.md"])
+        self.assertEqual(missing, ["ghost"])
+
+    def test_dry_run_with_step_prints_craft(self):
+        code, out, _ = self.go("--step", "implement", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn(f"skills: craft {REPO / 'skills/craft/SKILL.md'}", out)
+
+    def test_dry_run_without_step_has_no_craft(self):
+        code, out, _ = self.go("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertNotIn("skills: craft", out)
+
+    def test_repo_step_empty_skills_drops_craft(self):
+        self.write(self.root, ".sstack/steps/implement/step.toml", "skills = []\n")
+        code, out, _ = self.go("--step", "implement", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertNotIn("skills: craft", out)
+
+    def test_headless_step_brief_skills_names_craft(self):
+        code, _, err = self.go("--step", "implement")
+        self.assertEqual(code, 0, err)
+        rec = json.loads((self.root / ".sstack/runs/index.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        self.assertIn("craft", rec["skills"])
+        run = json.loads((self.root / rec["run_dir"] / "run.json").read_text(encoding="utf-8"))
+        brief = self.root / run["brief"]
+        self.assertEqual(brief.name, "brief.skills.md")
+        self.assertIn(f"- `craft`: {REPO / 'skills/craft/SKILL.md'}", brief.read_text(encoding="utf-8"))
+
+    def test_local_step_prints_craft(self):
+        code, out, _ = self.go("--step", "implement", "--via", "local")
+        self.assertEqual(code, 3)
+        self.assertIn(f"skills: craft {REPO / 'skills/craft/SKILL.md'}", out.splitlines())
+
+    def test_repo_skill_shadows_sstack_craft(self):
+        self.write(self.root, ".agents/skills/craft/SKILL.md", "# local craft\n")
+        code, out, _ = self.go("--step", "implement", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn(f"skills: craft {self.root / '.agents/skills/craft/SKILL.md'}", out)
+        self.assertNotIn(f"skills: craft {REPO / 'skills/craft/SKILL.md'}", out)
+
+
 class ToolSkillTests(FakeCliBase):
     def test_payload_points_at_derived_brief_and_escalation_keeps_it(self):
         self.example()

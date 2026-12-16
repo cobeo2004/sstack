@@ -13,9 +13,14 @@ feature or real bug found on the way is split out, not folded in.
    orphan references (principle laziness).
 4. Plan in small behaviour-preserving steps, each keeping the pin green. For API
    reshapes, migrate every caller and delete the old API in the same wave; no
-   shims, no parallel old and new paths. (The gate after `plan`.)
+   shims, no parallel old and new paths. (The gate after `plan`.) **Exception,
+   multi-PR work only:** expand → migrate → contract may keep old and new side by
+   side, when the plan names the PR that deletes the old path and a check that
+   fails while it remains.
 5. Implement (step `implement`). Spot-check every rename against the files, including
-   strings and docs.
+   strings and docs. Recall audit before calling a rename done: dynamic access and
+   reflection, strings in config, templates and docs, re-exports and aliases,
+   generated code, external clients.
 6. Prove behaviour is unchanged on the real artifact; for larger moves, an
    equivalence check (old vs new output diff, or a replayed baseline).
 7. Keep it only if the diff lowers reader load somewhere; otherwise revert.

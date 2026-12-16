@@ -10,9 +10,11 @@ You own the design. Plan, review, verify. Implementation may be routed.
    apply): blocking first steps; independent workstreams; shared mutable state
    (split it, per separate-before-serializing-shared-state); smallest safe
    decomposition (one implementer is usually right; say why).
-4. Plan and answer key (step `plan`); stop at its gate for the yes.
+4. Plan and answer key (step `plan`); stop at its gate for the yes. No `decisions.md` →
+   the plan step's Production Bar applies.
 5. Implement by dispatching `implement` (see [sstack § Delegation](../../sstack/SKILL.md#delegation))
    with a specific scope: file paths, the data shape, success criteria (step `implement`).
+   The brief points the implementer at `craft`.
 6. Verify on the real surface (run the app, call the API). "Inconclusive" or the
    wrong surface is not a pass.
 7. `review` the diff; resolve findings (the gate after the `review` step).

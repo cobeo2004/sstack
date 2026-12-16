@@ -15,4 +15,7 @@ debug. Instructions and conventions are not concurrency control.
    sequential phases, a single writer, a lockfile, compare-and-swap. "We need a
    lock" is a smell to check, not the default.
 
+- A dirty tree is shared state: never restore, reset, clean or stash edits you did
+  not make, and stage named files only (never `git add -A` or `git add .`).
+
 Source: pstack `principle-separate-before-serializing-shared-state` @ 91ab921 (MIT).

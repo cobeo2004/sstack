@@ -46,6 +46,7 @@ this file's resolved path (skills are symlinked; resolve the link, e.g.
 | A defect to reproduce and fix ("bug", "broken", "regression") | `work` → `bug-fix` |
 | "Just find the cause", "diagnose only" | `work` → `bug-fix`, diagnose-only exit |
 | Behaviour-preserving restructure (rename, extract, dedupe, move) | `work` → `refactor` |
+| How to write it: "keep it simple", "over-engineered?", a better test | `craft` |
 | Measured slowness | `work` → `perf` |
 | Spans several PRs, a migration | `work` → `multi-phase` |
 | Review a diff or PR, "are we sure?" | `review` |
@@ -117,10 +118,8 @@ Dispatch a role; never pick a model by hand.
   task's run folder, never a new top-level folder under `.sstack/runs/`; dispatches
   whose `--report` sits there nest under it automatically.
 - Inside `work`, add `--step <name>` instead of retyping the step: its `role` is the
-  default role, its `brief.md` the default brief, and the run's concurrency cap is
-  `min(max_agents, [rules] max_parallel)`. `[rules] max_parallel` is the hard
-  ceiling; a step's `max_agents` only lowers it (`0` = inline, `1` = no concurrency),
-  and over-cap members queue, never drop.
+  default role, its `brief.md` the default brief, its `skills` are added to the brief, and the cap
+  is `min(max_agents, [rules] max_parallel)` (`0` = inline); over-cap members queue, never drop.
 - Routing maps the kind (`--hint` or detected from `--files`) to a tier, then to a
   harness and model. `<sstack>/bin/sstack-dispatch routes` lists the routes;
   `--dry-run` prints the resolved one. Pass the kind from the plan.
@@ -152,15 +151,11 @@ Dispatch a role; never pick a model by hand.
   commit or otherwise make reachable whatever the child needs before dispatch. Once
   it finishes, land its diff (`git -C <child worktree> diff`, path or branch from the
   tool result) in this checkout; `integrate` or `gate` checks it, per steps.md.
-- Write roles (any role that is not read-only) take a per-checkout lock
-  `.sstack/runs/implement.lock`, so one writer edits a tree at a time. The last
-  `record`, a headless return, or any `sstack-workflow done <step>` (pass or fail)
-  releases it; a holder older than `[dispatch] timeout_min` is stale.
-  Parallel implement (`max_agents > 1`) runs only when the ADE isolates children in
-  their own checkouts and the files are disjoint; land each diff here unchecked, and
-  the `integrate` step checks them together.
-- Headless dispatch blocks until the child finishes. To run several at once, start
-  each in the background (`&` … `wait`, or the harness's background run).
+- Write roles take a per-checkout lock, `.sstack/runs/implement.lock`: one writer per tree. The
+  last `record`, a headless return, or any `sstack-workflow done <step>` releases it; a holder older
+  than `[dispatch] timeout_min` is stale. Parallel implement (`max_agents > 1`) needs an ADE that
+  isolates children and disjoint files; land each diff unchecked, `integrate` checks them together.
+- Headless dispatch blocks until the child finishes; to run several, start each in the background.
 - A `work` step with a routed role is dispatched with `--step`, or `sstack-workflow done`
   refuses it. Swarm as recon → `done recon --no-dispatch "swarm: <n> scouts"`. The payload
   is the call: no native subagent, OMC `executor` or harness rule for another spawn tool.
@@ -168,8 +163,8 @@ Dispatch a role; never pick a model by hand.
 
 ## Principles
 
-Read the principle file in full before applying it, and name the principle when it
-changed a decision.
+Before writing code, read [craft](../craft/SKILL.md). Read a principle file in full before applying
+it, and name the principle when it changed a decision.
 
 - [prove-it-works](principles/prove-it-works.md) — before saying done, or reporting any state.
 - [fix-root-causes](principles/fix-root-causes.md) — debugging; any guard, retry or workaround.
@@ -182,12 +177,9 @@ changed a decision.
 
 ## Harness
 
-Skills use generic verbs: "ask the user", "plan gate", "todo list", "spawn a
-native subagent", "end-of-session hook". On a given harness, read
-`harness-notes/<harness>.md` for the concrete tool:
-[claude](harness-notes/claude.md), [codex](harness-notes/codex.md), [cursor](harness-notes/cursor.md), [pi](harness-notes/pi.md).
-Browser, device and capture come from the active ADE's note; the harness note is
-the fallback. Other harnesses: use their nearest equivalent and say which.
+Skills use generic verbs ("ask the user", "todo list", "spawn a native subagent"). Your harness's note
+names the concrete tool: [claude](harness-notes/claude.md), [codex](harness-notes/codex.md), [cursor](harness-notes/cursor.md), [pi](harness-notes/pi.md).
+Browser, device and capture come from the active ADE's note first. Other harnesses: use the nearest equivalent and say which.
 
 ## Reply
 

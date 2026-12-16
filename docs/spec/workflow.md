@@ -32,6 +32,7 @@ layer. `enabled = false` in a nearer layer drops the step.
 | `max_loops` | `rules.loop_guard` (2) | fails of this step before `STOP: ask user` |
 | `max_agents` | `1` | `0` = inline (no subagent), `1` = no concurrency, `N` = a cap ≤ `rules.max_parallel` |
 | `min_score` | — | `1..10`; `done <step> --findings` below it fails the step |
+| `skills` | `[]` | skill names added to the brief of a dispatch made with `--step <name>` ([dispatch.md](dispatch.md#skills)); a nearer layer's list replaces the whole list, so `skills = []` turns it off. Not a list of strings → ConfigError, doctor FAIL |
 | `enabled` | `true` | `false` drops the step from the chain |
 
 ```toml
@@ -71,7 +72,7 @@ Reproducing the phases the `work` skill used to hard-code:
 |---|---|---|---|---|---|---|
 | `recon` | `""` | role `investigate` | true | — | 3 | |
 | `plan` | `recon` | role `plan` | true | — | 2 | |
-| `implement` | `plan` | role `implement` | false | — | 1 | |
+| `implement` | `plan` | role `implement` | false | — | 1 | `skills = ["craft"]` |
 | `integrate` | `implement` | role `integrate` | false | `implement` | 1 | |
 | `gate` | `integrate` | `run.sh` → `sstack-gate --run "$SSTACK_RUN"` | false | `implement` | 0 | |
 | `review` | `gate` | role `review` | true | `implement` | 2 | `min_score = 5` |
@@ -124,7 +125,7 @@ key and file, plus `disabled: …` for steps dropped by `enabled = false`. `--js
 ```json
 {"chain": ["recon", "…"],
  "steps": {"recon": {"role": "investigate", "gate": true, "on_fail": null, "max_loops": 2,
-                     "max_agents": 3, "min_score": null, "kind": "role", "brief": null, "run": null,
+                     "max_agents": 3, "min_score": null, "skills": [], "kind": "role", "brief": null, "run": null,
                      "source": {"after": "home", "role": "home"}}}}
 ```
 
@@ -226,7 +227,8 @@ stores `final` as the step's `score`, and `patch`: sha256 of the working tree's 
 
 - **FAIL** — an `after` or `on_fail` naming no step; `on_fail` naming a disabled step; a cycle, or
   two first steps; a custom step with both or neither of `brief.md`/`run.sh`; a `brief.md` without
-  `role`; `min_score` outside `1..10`; `pr` with `gate = false` or `enabled = false`.
+  `role`; `min_score` outside `1..10`; a malformed `skills` (not a list of strings); `pr` with
+  `gate = false` or `enabled = false`.
 - **WARN** — `max_agents` above `rules.max_parallel` or a built-in step after `pr`, naming its `after` and the file to fix or re-sync.
 - **PASS** — otherwise; names the resolved chain.
 
