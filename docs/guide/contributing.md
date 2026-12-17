@@ -20,12 +20,12 @@ sstack-config sync >/dev/null          # your ~/.sstack profile, as sstack-insta
 
 | path | holds |
 |---|---|
-| `bin/` | entry points: `sstack-dispatch`, `sstack-config`, `sstack-doctor`, `sstack-crew`, `sstack-memory`, `sstack-ui`, `sstack-lessons`, `sstack-worktree`, `sstack-install`, `sstack-gate`, `sstack-pr-media`, `sstack-hook`, `sstack-reflect-hook`, `sstack-workflow`, `sstack-wiki` |
-| `lib/` | the code behind them: `sstack_config.py` (loader), `sstack_configcli.py`, `sstack_ade.py`, `sstack_dispatch.py`, `sstack_route.py`, `sstack_gate.py`, `sstack_doctor.py`, `sstack_crew.py`, `sstack_memory.py`, `sstack_ui.py`, `sstack_lessons.py`, `sstack_worktree.py`, `sstack_workflow.py`, `sstack_wiki.py` |
+| `bin/` | entry points: `sstack-dispatch`, `sstack-config`, `sstack-doctor`, `sstack-crew`, `sstack-memory`, `sstack-ui`, `sstack-lessons`, `sstack-worktree`, `sstack-install`, `sstack-gate`, `sstack-check`, `sstack-pr-media`, `sstack-hook`, `sstack-reflect-hook`, `sstack-workflow`, `sstack-wiki` |
+| `lib/` | the code behind them: `sstack_config.py` (loader), `sstack_configcli.py`, `sstack_ade.py`, `sstack_dispatch.py`, `sstack_route.py`, `sstack_gate.py`, `sstack_check.py`, `sstack_doctor.py`, `sstack_crew.py`, `sstack_memory.py`, `sstack_ui.py`, `sstack_lessons.py`, `sstack_worktree.py`, `sstack_workflow.py`, `sstack_wiki.py` |
 | `defaults/` | the profile template `sstack-config sync` copies into `~/.sstack`: `config.toml`, `harnesses/`, `roles/`, `ades/`, `steps/` (the built-in workflow, docs/spec/workflow.md); `hooks/pi-sstack.ts` (pi hook extension) |
 | `skills/<name>/SKILL.md` | the 22 skills; `skills/sstack/` is the router; `skills/<name>/references/` holds on-demand checklists |
 | `ui/` | dashboard front end (`index.html`, `app.js`, `pages/*.js`, `tokens.css`) |
-| `docs/spec/` | contracts: `config.md`, `workflow.md`, `gate.md`, `ade.md`, `dispatch.md`, `doctor.md`, `hooks.md`, `crew.md`, `memory.md`, `ui.md` |
+| `docs/spec/` | contracts: `config.md`, `workflow.md`, `gate.md`, `check.md`, `ade.md`, `dispatch.md`, `doctor.md`, `hooks.md`, `crew.md`, `memory.md`, `ui.md` |
 | `docs/guide/` | these user and agent guides |
 | `docs/design.md` | design history and rationale |
 | `tests/` | `test_*.py` (stdlib `unittest`), `helpers.py`, `fakes/`, `fixtures/` |
@@ -63,6 +63,8 @@ Run one area while you work:
 | dispatch, record, run dir | `test_dispatch.py`, `test_route.py`, `test_integration.py` |
 | workflow steps, `workflow.json`, loop cap | `test_workflow.py` |
 | gate, protected files, PR evidence, overnight merge | `test_gate.py`, `test_overnight.py` |
+| `sstack-check`: redgreen, evidence, prose, instructions | `test_check.py` |
+| routing: offline skill-description ratchet | `test_routing.py`; fix a miss in the description or shrink the list, never grow it |
 | doctor, smoke | `test_doctor.py` |
 | dashboard | `test_ui.py` |
 | wiki, index, lint | `test_wiki.py` |

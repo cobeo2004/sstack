@@ -1,6 +1,6 @@
 ---
 name: crew
-description: Coordinate an opt-in project crew as its Captain or a persistent member.
+description: Coordinate an opt-in project crew as its Captain or a persistent member. Use for "/crew", "captain mode", "hire a crew member", "message the crew". One-off parallel questions go to `swarm`.
 ---
 
 # Crew

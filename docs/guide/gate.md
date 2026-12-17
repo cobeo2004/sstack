@@ -55,6 +55,11 @@ numbering and writes `<n>-pr.md` and `<n>-pr.log`.
 - **The run manifest.** With `--run`, the gate checks every repository file listed in
   `<run>/protected/SHA256SUMS` against its recorded sha256. `work` writes that file in the `plan`
   step and restores protected files before the `gate` step in `restore` mode.
+- **The evidence log (optional).** If `<run>/evidence.jsonl` exists, the gate checks every latest
+  `sstack-check evidence` claim against its cited runs and the current tree, adding
+  `evidence-log ok (<n> claim(s), <m> run(s))` to the verdict or failing with the claim id or corrupt
+  line. With no file the verdict says nothing about it. The gate runs this after `verify`, never
+  runs a command from the log, and `--merge` is unchanged ([check.md](check.md)).
 - **PR evidence.** With `--pr`, frontend and mobile changes need an `after-*` image or video; backend
   and security changes need an `after-*.mmd` diagram. Every after file needs a matching before file.
   Test files and docs/config-only changes owe nothing.

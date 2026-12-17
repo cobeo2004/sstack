@@ -1,6 +1,6 @@
 ---
 name: how
-description: Explain how something in the codebase works, from source, with file:line citations - at the level of a senior engineer onboarding onto a subsystem. Use for "how does X work", "walk me through Y", "what happens when Z", and before any nontrivial change or architecture decision.
+description: Explain how something in the codebase works, from source, with file:line citations - at the level of a senior engineer onboarding onto a subsystem. Use for "how does X work", "walk me through Y", "what happens when Z", and before any nontrivial change or architecture decision. The history behind a decision is `why`; a picture of it is `diagram`.
 ---
 
 # how

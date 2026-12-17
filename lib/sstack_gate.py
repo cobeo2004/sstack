@@ -508,6 +508,17 @@ def _write(run: Path, pr: bool, verdict: str, log: str) -> None:
     (gate / f"{stem}.log").write_text(log, encoding="utf-8")
 
 
+def _evidence_log(root: Path, run: Path) -> tuple[list[str], str]:
+    import sstack_check
+    try:
+        errs, summary = sstack_check.evidence_errors(root, run)
+    except (sstack_check.SetupError, sstack_check.CorruptLog, OSError) as e:
+        return [f"evidence-log: {e}"], "FAIL"
+    if errs:
+        return [f"evidence-log: {e}" for e in errs], "FAIL"
+    return [], f"ok ({summary})"
+
+
 def _evaluate(run: Path | None, pr: bool) -> tuple[int, str, str]:
     root = git_root(Path.cwd())
     if root is None:
@@ -530,6 +541,11 @@ def _evaluate(run: Path | None, pr: bool) -> tuple[int, str, str]:
         manifest_errors, manifest_label = _manifest(run, root)
         errors += manifest_errors
         parts = [f"protected {manifest_label}"]
+        log_path = run / "evidence.jsonl"
+        if os.path.lexists(log_path):  # opt-in: no file, no check, and no word in the verdict
+            log_errors, log_label = _evidence_log(root, run)
+            errors += log_errors
+            parts.append(f"evidence-log {log_label}")
         if pr:
             evidence_errors, evidence_label = _evidence(run, changes)
             errors += evidence_errors

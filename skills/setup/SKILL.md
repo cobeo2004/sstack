@@ -94,7 +94,7 @@ Only the chosen rows. For the crew mode or memory rows, run `<sstack>/bin/sstack
    `| Any task | Read [.sstack/product.md](.sstack/product.md) first |`. With no table, add one plain
    line: `Read .sstack/product.md before any task.` No `AGENTS.md` → create a minimal one with that
    line. Leave `CLAUDE.md` alone if it already includes `AGENTS.md` (e.g. `@AGENTS.md`); otherwise add
-   the same line.
+   the same line; check it with `<sstack>/bin/sstack-check instructions`.
 7. **Register the repo** for the dashboard: append the absolute repo root to `~/.sstack/repos.txt`
    unless it's already listed. In a linked worktree register the primary checkout — the entry has to
    outlive the worktree.

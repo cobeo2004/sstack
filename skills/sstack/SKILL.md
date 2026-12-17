@@ -1,6 +1,6 @@
 ---
 name: sstack
-description: Entry point for any engineering request (build, fix, refactor, speed up, review, explain, set up a repo, diagram, "what went wrong") and for "/sstack". Picks the right sstack skill or playbook, loads repo context and accepted lessons, and enforces gates, verification and delegation rules. Use before starting engineering work.
+description: Entry point for any engineering request (build, fix, refactor, speed up, review, explain, set up a repo, diagram, "what went wrong") and for "/sstack". Picks the right sstack skill or playbook, loads repo context and accepted lessons, and enforces gates, verification and delegation rules. Use before starting engineering work. When the request is already one clear task, the route is usually `work`.
 ---
 
 # sstack

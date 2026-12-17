@@ -1,6 +1,6 @@
 ---
 name: babysit
-description: Keep an open PR moving to merge-ready - fix failing CI, resolve merge conflicts, and handle review comments rigorously (verify each before acting, push back when it's wrong). Use for "babysit PR 142", "get it green", "address the review comments", "check on my PR". Opening a PR does not start it.
+description: Keep an open PR moving to merge-ready - fix failing CI, resolve merge conflicts, and handle review comments rigorously (verify each before acting, push back when it's wrong). Use for "babysit PR 142", "get it green", "address the review comments", "check on my PR". Opening a PR does not start it. Finding bugs in the diff yourself is `review`.
 ---
 
 # babysit

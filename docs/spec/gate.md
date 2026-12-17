@@ -59,6 +59,21 @@ the gate, so the gate only verifies hashes.
 - A manifest row whose repo file is missing or whose sha256 differs → FAIL naming the path.
 - The gate hashes repository files, never the backup files.
 
+## `--run`: evidence log (optional)
+
+If `<run-dir>/evidence.jsonl` exists, the gate validates it with the same rules as
+`sstack-check evidence verify` ([check.md](check.md)): the latest claim per `id` is checked against
+its cited runs and the current tree fingerprint. With no file, no check runs and the verdict says
+nothing about it.
+
+- A valid log adds `evidence-log ok (<n> claim(s), <m> run(s))` to the summary.
+- Every claim problem (a failed, timed-out, missing, partial or tree-changing cited run, a stale
+  run, or a `partial`/`not_verified` claim without text) fails the gate naming the claim id.
+- A corrupt or unusable log (a bad JSONL line, wrong types, a symlinked file, an unusable run dir)
+  is a **FAIL** in the verdict, not exit 2; a corrupt line is named by line number.
+- The check runs after `verify`, so a tree `verify` rewrote counts as changed. The gate never
+  executes a command from the log. `--merge` is unchanged.
+
 ## `--pr`: evidence
 
 Each changed file is classified with `sstack_route._kind`. Test files and paths whose kind is `None`
