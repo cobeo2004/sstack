@@ -43,7 +43,9 @@ tests; the whole suite runs once, in `integrate` or the `gate` step. Redirect lo
 
 **Proof.** The command, plus pass/fail counts and the decisive assertion, trimmed.
 New tests show RED then GREEN. A test that passed before the change proves
-nothing about it.
+nothing about it. Record it with `<sstack>/bin/sstack-check redgreen red --run <run> -- <cmd>`
+before the change, then `<sstack>/bin/sstack-check redgreen green --run <run> -- <cmd>` with the
+same command after; `green` refuses without a matching red record.
 
 ## Browser (live self-check)
 

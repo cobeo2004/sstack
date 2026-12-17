@@ -62,6 +62,8 @@ pointers` warns when an agent's global instruction file (`~/.claude/CLAUDE.md`,
 | `hooks executable` | every `ades/*.hook` in use is executable | `chmod +x <hook>` |
 | `entry pointers` | read-only: each agent's global instruction file that exists carries the sstack pointer above any competing "… first" / "without asking" rule | run `setup` and pick its machine rows, or put the sstack rule above the one it names; `WARN` keeps the exit code |
 | `skills resolve` | every skill named in a role, an enabled step, `[skills.kinds]` or `[practices]` has a `SKILL.md` on the skill path (WARN, not FAIL) | install the skill, or drop the name |
+| `instructions` | the repo's `AGENTS.md` / `CLAUDE.md` pass `sstack-check instructions`: at most 200 lines and 12288 bytes, a command in the top half of a long file, resolving paths, dated pitfall bullets (WARN, not FAIL) | fix what the message names, or run `sstack-check instructions` for the full list |
+| `coding craft` | the `implement` step resolves with the `craft` skill (PASS `implement gets craft (<layer>)`, or `implement step is off` when disabled); WARN when the step has no `skills` key, leaves `craft` out, or the config cannot load (WARN, not FAIL) | add `skills = ["craft"]` to `steps/implement/step.toml`, or run `sstack-config sync` if you never edited it |
 
 A failing check, for example a broken role file:
 

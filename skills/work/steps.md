@@ -194,6 +194,9 @@ FAIL → the step's `on_fail` (built in: `implement`) with `<run>/gate/<n>.md`, 
 review on a failing gate. The same failure twice → change approach once and say how;
 the loop cap stops the attempt after that (`STOP: ask user`).
 
+Evidence logging is optional: `<sstack>/bin/sstack-check evidence run --run <run> -- <cmd>`,
+then `evidence claim`. Once `<run>/evidence.jsonl` exists, `sstack-gate` enforces it.
+
 ## review
 
 1. Run `review` on the diff with `--step review` (role `review`, ideally a different
@@ -233,6 +236,8 @@ yes.
 2. `unslop` the diff and the PR text. Use the repo's PR template if it has one.
 3. Rebase/merge base; re-run the answer key and `<sstack>/bin/sstack-gate --run
    <run> --pr` on the result; either fails → back to the implement or review step.
+   A commit or rebase makes prior evidence runs stale; if `<run>/evidence.jsonl` is
+   used, re-run and re-claim after the last commit before `sstack-gate --run <run> --pr`.
    Show any `MEDIA WAIVED: <reason>` line at the gate.
 4. **The gate is always on** (`pr` cannot be disabled and its `gate` cannot be set
    false): the user's explicit yes (unattended: none, see above) before commit, push or PR, and before publishing

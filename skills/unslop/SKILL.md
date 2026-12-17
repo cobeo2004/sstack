@@ -1,6 +1,6 @@
 ---
 name: unslop
-description: Pre-PR cleanup of a diff and of prose (PR description, commit message, docs, replies). Removes AI code slop and needless comments without changing behaviour, then rewrites text to drop AI patterns. Use before every PR, on "deslop", "unslop", "clean this up", or when writing prose others will read.
+description: Pre-PR cleanup of a diff and of prose (PR description, commit message, docs, replies). Removes AI code slop and needless comments without changing behaviour, then rewrites text to drop AI patterns. Use before every PR, on "deslop", "unslop", "clean this up", or when writing prose others will read. Reporting bugs without editing is `review`.
 ---
 
 # unslop
@@ -40,7 +40,9 @@ Rewrite PR text, commit messages, docs and replies. Keep the meaning and tone.
    "only", "except"), links, paths, commands, error text word for word.
 2. **Cut** filler around them, using the rules below.
 3. **Verify** each marked item is still there with the same meaning; restore any
-   that dropped.
+   that dropped. Save the original first, then run
+   `<sstack>/bin/sstack-check prose --before <orig> --after <new>`; exit 1 lists what
+   dropped — restore it, or say why it went.
 
 A caveat is not a hedge: never cut one to sound confident.
 

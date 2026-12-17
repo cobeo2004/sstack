@@ -559,6 +559,57 @@ class StaleOrder(DoctorBase):
         self.assertIn('FAIL roles resolve:', out)
 
 
+class InstructionAndCraftChecks(DoctorBase):
+    """Answer key R13, R2, R16: both new doctor checks are WARN only and exit 0."""
+
+    def setUp(self):
+        super().setUp()
+        self.glob_cfg(roles())
+
+    def check(self):
+        code, out, _ = self.doctor()
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_agents_too_long_warns_and_exits_zero(self):
+        self.write(self.root, "AGENTS.md", "line\n" * 300)
+        out = self.check()
+        self.assertIn("WARN instructions:", out)
+
+    def test_stale_path_warns_and_exits_zero(self):
+        self.write(self.root, "AGENTS.md", "See [missing](docs/missing.md).\n")
+        out = self.check()
+        self.assertIn("WARN instructions:", out)
+
+    def test_invalid_utf8_warns_unreadable_and_exits_zero(self):
+        (self.root / "AGENTS.md").write_bytes(b"\xff\xfe\n")
+        out = self.check()
+        self.assertIn("WARN instructions: unreadable:", out)
+
+    def test_no_instruction_files_passes(self):
+        out = self.check()
+        self.assertIn("PASS instructions:", out)
+
+    def test_default_profile_gets_craft(self):
+        out = self.check()
+        self.assertIn("PASS coding craft:", out)
+
+    def test_home_step_without_skills_key_warns(self):
+        step = self.home / ".sstack" / "steps" / "implement" / "step.toml"
+        text = "".join(line for line in step.read_text(encoding="utf-8").splitlines(keepends=True)
+                       if not line.startswith("skills"))
+        step.write_text(text + "# edited\n", encoding="utf-8")
+        out = self.check()
+        self.assertIn("WARN coding craft:", out)
+        self.assertIn("has no skills", out)
+
+    def test_repo_step_with_empty_skills_warns(self):
+        self.write(self.root, ".sstack/steps/implement/step.toml", "skills = []\n")
+        out = self.check()
+        self.assertIn("WARN coding craft:", out)
+        self.assertIn("leave out craft", out)
+
+
 class GlobalWikiBrokenGit(DoctorBase):
     def test_broken_git_under_parent_repo_warns(self):
         import subprocess

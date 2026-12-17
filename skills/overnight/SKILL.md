@@ -1,6 +1,6 @@
 ---
 name: overnight
-description: Run the runs or decisions tickets you list at bedtime through work while you sleep - gates answered for this session only, PRs merged only where the [overnight] policy allows, and a report in the morning. Use for "run my listed work while I sleep", "get these done overnight", "finish them while I sleep".
+description: Run the runs or decisions tickets you list at bedtime through work while you sleep - gates answered for this session only, PRs merged only where the [overnight] policy allows, and a report in the morning. Use for "run my listed work while I sleep", "get these done overnight", "finish them while I sleep". A single task with you present is `work`.
 ---
 
 # overnight

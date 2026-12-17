@@ -20,9 +20,10 @@ PAGE_CMD = {"crew.md": "sstack-crew", "getting-started.md": "sstack-install", "c
             "writing-an-ade.md": "sstack-dispatch", "dispatch.md": "sstack-dispatch",
             "doctor.md": "sstack-doctor", "dashboard.md": "sstack-ui", "contributing.md": None,
             "workflow.md": "sstack-workflow", "overnight.md": "sstack-gate", "wiki.md": "sstack-wiki",
-            "memory.md": "sstack-memory"}
+            "memory.md": "sstack-memory", "check.md": "sstack-check"}
 SPEC_OF = {"sstack-crew": "crew.md", "sstack-dispatch": "dispatch.md", "sstack-doctor": "doctor.md", "sstack-config": "config.md",
-           "sstack-gate": "gate.md", "sstack-ui": "ui.md", "sstack-memory": "memory.md"}
+           "sstack-gate": "gate.md", "sstack-ui": "ui.md", "sstack-memory": "memory.md",
+           "sstack-check": "check.md"}
 # Subcommands handled before argparse, so not in the usage line; None = takes no flags.
 SUBS = {"sstack-dispatch": {"record": "record", "routes": None, "ade": None}}
 # Stand-in for every harness CLI: echoes the brief, or answers a doctor smoke canary.

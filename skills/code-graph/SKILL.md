@@ -1,6 +1,6 @@
 ---
 name: code-graph
-description: Drive the installed code-review-graph CLI - build or update the repo's code graph, check status, export an interactive view, and get the impact (blast radius) of a diff with detect-changes. Use in setup (build), recon (what does this change touch), before a PR (impact summary), and for "graph the code", "what calls X", "what does this touch".
+description: Drive the installed code-review-graph CLI - build or update the repo's code graph, check status, export an interactive view, and get the impact (blast radius) of a diff with detect-changes. Use in setup (build), recon (what does this change touch), before a PR (impact summary), and for "graph the code", "what calls X", "what does this touch". A drawn picture of the architecture is `diagram`.
 ---
 
 # code-graph

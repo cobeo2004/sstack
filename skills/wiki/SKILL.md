@@ -1,6 +1,6 @@
 ---
 name: wiki
-description: Read and write the sstack wiki, the linked Markdown pages in .sstack/wiki/ (this repo) and ~/.sstack/wiki/ (every repo) that hold how parts connect, why they are this way, and gotchas the code doesn't show. Use for "add this to the wiki", "what does the wiki say about X", "fix stale wiki pages", "lint the wiki", and from work, reflect, how and why when a finding is worth keeping.
+description: Read and write the sstack wiki, the linked Markdown pages in .sstack/wiki/ (this repo) and ~/.sstack/wiki/ (every repo) that hold how parts connect, why they are this way, and gotchas the code doesn't show. Use for "add this to the wiki", "what does the wiki say about X", "fix stale wiki pages", "lint the wiki", and from work, reflect, how and why when a finding is worth keeping. A dated note or decision goes to `memory`.
 ---
 
 # wiki

@@ -5,12 +5,13 @@ while the script is missing and passes once it is built to the contract in
 `.sstack/runs/gate-and-runs-*/plan.md` (PR2 answer key, T2.a-T2.n). Fixture steps are asserted, so a
 broken fixture fails as itself instead of looking like a gate bug.
 """
-import hashlib, json, os, shlex, subprocess, sys
+import hashlib, json, os, re, shlex, subprocess, sys, unittest
 from pathlib import Path
 
-from helpers import REPO, TempEnv
+from helpers import REPO, TempEnv, can_symlink
 
 GATE = REPO / "bin" / "sstack-gate"
+CHECK = REPO / "bin" / "sstack-check"
 
 
 class GateTests(TempEnv):
@@ -74,6 +75,32 @@ class GateTests(TempEnv):
         for name in names:
             (d / name).write_text(text)
         return d
+
+    def check(self, *args, ok=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("T3CODE", "SSTACK_"))}
+        env["HOME"] = env["USERPROFILE"] = str(self.home)
+        r = subprocess.run([sys.executable, str(CHECK), *map(str, args)], cwd=str(self.root), env=env,
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        if ok:
+            self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1500:])
+        return r
+
+    def evidence_run(self, run, *argv, ok=True):
+        return self.check("evidence", "run", "--run", run, "--", *argv, ok=ok)
+
+    def run_id(self, run, *argv, ok=True):
+        out = self.evidence_run(run, *argv, ok=ok).stdout
+        return re.search(r"\br-[0-9a-f]+\b", out).group(0)
+
+    def evidence_claim(self, run, cid, cites, ok=True):
+        return self.check("evidence", "claim", "--run", run, "--id", cid, "--text", "checks out",
+                          "--status", "verified", "--cites", cites, ok=ok)
+
+    def append_claim(self, run, cid, cites):
+        claim = {"v": 1, "type": "claim", "id": cid, "ts": "2026-01-01T00:00:00",
+                 "text": "checks out", "status": "verified", "cites": cites, "not_verified": ""}
+        with (run / "evidence.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(claim) + "\n")
 
     def manifest(self, run, files):
         """What `work` Phase 1 writes: backups plus a shasum -a 256 style SHA256SUMS."""
@@ -382,3 +409,84 @@ class GateTests(TempEnv):
         before = self.git("status", "--porcelain")
         self.usage(self.gate("--pr"))
         self.assertEqual(self.git("status", "--porcelain"), before, "a usage error wrote files")
+
+    # -- optional evidence log (P3.8) ----------------------------------------------------------
+
+    def test_evidence_log_absent_is_silent(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        self.passed(self.gate("--run", str(run)))
+        text = self.expect(self.verdict(run), "PASS")
+        self.assertNotIn("evidence-log", text)
+
+    def test_valid_evidence_log_passes_with_label(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        rid = self.run_id(run, sys.executable, "-c", "print('ok')")
+        self.evidence_claim(run, "R1", rid)
+        self.passed(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "PASS",
+                    "evidence-log ok (1 claim(s), 1 run(s))")
+
+    def test_failed_run_fails_naming_claim(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        rid = self.run_id(run, sys.executable, "-c", "import sys; sys.exit(1)", ok=False)
+        self.append_claim(run, "R1", [rid])
+        self.gated(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "FAIL", "R1", "evidence-log FAIL")
+
+    def test_timed_out_run_fails_naming_claim(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        out = self.check("evidence", "run", "--run", run, "--timeout", "0.5", "--",
+                         sys.executable, "-c", "import time; time.sleep(30)", ok=False).stdout
+        rid = re.search(r"\br-[0-9a-f]+\b", out).group(0)
+        self.append_claim(run, "R1", [rid])
+        self.gated(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "FAIL", "R1", "timed out")
+
+    def test_missing_run_fails_naming_claim(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        self.append_claim(run, "R1", ["r-deadbeef"])
+        self.gated(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "FAIL", "R1", "not found")
+
+    def test_edit_stale_run_fails_naming_claim(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        rid = self.run_id(run, sys.executable, "-c", "print('ok')")
+        self.evidence_claim(run, "R1", rid)
+        self.write(self.root, "notes.txt", "edited after the run\n")
+        self.gated(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "FAIL", "R1", "stale")
+
+    def test_corrupt_line_2_fails_naming_line(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        self.run_id(run, sys.executable, "-c", "print('ok')")
+        with (run / "evidence.jsonl").open("a", encoding="utf-8") as f:
+            f.write('{"v":1\n')
+        self.gated(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "FAIL", "evidence.jsonl line 2")
+
+    def test_superseded_stale_claim_passes(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        rid1 = self.run_id(run, sys.executable, "-c", "print('ok')")
+        self.evidence_claim(run, "R1", rid1)
+        self.write(self.root, "notes.txt", "edited between runs\n")
+        rid2 = self.run_id(run, sys.executable, "-c", "print('ok')")
+        self.evidence_claim(run, "R1", rid2)
+        self.passed(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "PASS",
+                    "evidence-log ok (1 claim(s), 2 run(s))")
+
+    @unittest.skipUnless(can_symlink(), "symlinks need privilege on this host")
+    def test_dangling_symlink_evidence_log_fails(self):
+        self.base(verify="true")
+        run = self.run_dir()
+        os.symlink(run / "missing-target.jsonl", run / "evidence.jsonl")
+        self.gated(self.gate("--run", str(run)))
+        self.expect(self.verdict(run), "FAIL", "evidence-log")

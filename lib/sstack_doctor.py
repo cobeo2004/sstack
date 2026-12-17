@@ -236,6 +236,46 @@ def _skills(root):
     return ", ".join(names) or "none configured"
 
 
+def _instructions(root):
+    if root is None:
+        return "not in a git repo"
+    import sstack_check
+    try:
+        checked, problems = sstack_check.lint_instructions(root)
+    except (OSError, UnicodeDecodeError, sstack_check.SetupError) as e:
+        raise Warn(f"unreadable: {e}")
+    if problems:
+        detail = "; ".join(problems[:3])
+        if len(problems) > 3:
+            detail += f" (+{len(problems) - 3} more; run sstack-check instructions)"
+        raise Warn(detail)
+    if not checked:
+        return "no instruction files"
+    return f"{len(checked)} file(s) ok"
+
+
+def _craft(root):
+    try:
+        cfg = load(root)
+        specs = step_folders(root)
+    except ConfigError as e:
+        raise Warn(str(e))
+    impl = specs.get("implement")
+    if not impl or impl["spec"].get("enabled", True) is False:
+        return "implement step is off"
+    step_skills = impl["spec"].get("skills")
+    role_skills = (cfg.get("role", {}).get("implement") or {}).get("skills", [])
+    if ((isinstance(step_skills, list) and "craft" in step_skills)
+            or (isinstance(role_skills, list) and "craft" in role_skills)):
+        layer = impl.get("source", {}).get("skills", "role")
+        return f"implement gets craft ({layer})"
+    if "skills" not in impl["spec"]:
+        raise Warn('steps/implement/step.toml has no skills: add skills = ["craft"], '
+                   'or run sstack-config sync if you never edited it')
+    layer = impl.get("source", {}).get("skills", "config")
+    raise Warn(f"implement step skills leave out craft ({layer}); fine if you meant to")
+
+
 def _workflow(root):
     """Step folders (docs/spec/workflow.md): a chain that can run, and caps under the global ceiling."""
     specs, ceiling = step_folders(root), int(load(root).get("rules", {}).get("max_parallel", 4))
@@ -432,7 +472,7 @@ CHECKS = [("profile", _profile), ("config loads", _loads), ("no legacy files", _
           ("memory", _memory), ("global wiki", _wiki),
           ("harness CLIs", _clis), ("active ADE", _ade), ("session harness", _session), ("hooks executable", _hooks),
           ("entry pointers", _pointers),
-          ("skills resolve", _skills)]
+          ("skills resolve", _skills), ("instructions", _instructions), ("coding craft", _craft)]
 
 
 def static(root) -> int:

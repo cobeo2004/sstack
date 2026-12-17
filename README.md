@@ -54,6 +54,7 @@ section.
 - [Configuration](docs/guide/configuration.md): split layout, four layers, merge rules, migrate, `sstack-config show`.
 - [The workflow](docs/guide/workflow.md): step folders, a custom step, `min_score`, disabling a step.
 - [The gate](docs/guide/gate.md): deterministic `verify`, protected files, and PR evidence checks.
+- [Deterministic checks](docs/guide/check.md): `sstack-check` red/green proofs, evidence claims, lossless prose and `AGENTS.md` lint.
 - [Overnight](docs/guide/overnight.md): running the runs you list while you sleep, and the `[overnight]` merge policy.
 - [ADEs](docs/guide/ades.md): built-in adapters, detection order, `SSTACK_ADE`, capabilities.
 - [Writing an ADE adapter](docs/guide/writing-an-ade.md): TOML schema, hook JSON contract, worked examples.

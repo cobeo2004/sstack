@@ -1,6 +1,6 @@
 ---
 name: practices
-description: Find best-practice skills and docs for the repo's stack and link them in .sstack/project.toml `[practices]` so dispatched children read them. Use for "best practices for this stack", "link skills to this repo", "what conventions apply here", or from setup.
+description: Find best-practice skills and docs for the repo's stack and link them in .sstack/project.toml `[practices]` so dispatched children read them. Use for "best practices for this stack", "link skills to this repo", "what conventions apply here", or from setup. Making the whole repo agent-ready is `setup`.
 ---
 
 # practices
